@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -111,13 +112,16 @@ fun KeepAliveCenterScreen(
             }
         }
 
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        SelectionContainer(
+            modifier = Modifier.weight(1f),
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
             // 1. Persistent Root Risk Traffic Light Card
             val isDanger = rootAudit.state == RootAuditState.PERSISTENT_ROOT_DETECTED
             val auditContainerColor = when (rootAudit.state) {
@@ -351,6 +355,7 @@ fun KeepAliveCenterScreen(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+            }
         }
     }
 
@@ -396,27 +401,29 @@ fun KeepAliveCenterScreen(
                 Text(if (applied.success) "持久化保活配置已写入 — 请立即撤销 Root" else "执行完成（部分命令返回非零）")
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("退出码：${applied.exitCode}")
-                    if (applied.stderr.isNotBlank()) {
+                SelectionContainer {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("退出码：${applied.exitCode}")
+                        if (applied.stderr.isNotBlank()) {
+                            Text(
+                                text = applied.stderr.take(400),
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            )
+                        }
+                        HorizontalDivider()
                         Text(
-                            text = applied.stderr.take(400),
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            text = "请立即前往 Root 管理器撤销 ${helper.packageName} 的 Root 授权：",
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Text(
+                            text = "• Magisk：打开 Magisk -> 超级用户 -> 关闭 Pi-Web Mobile 开关\n" +
+                                "• KernelSU：打开 KernelSU -> 超级用户 -> 找到 Pi-Web Mobile -> 关闭超级用户权限\n" +
+                                "• APatch：打开 APatch -> 超级用户 -> 找到 Pi-Web Mobile -> 取消授予 Root 权限\n\n" +
+                                "撤销后点击下方按钮复检，顶部卡片变绿即表示已回归零 Root 安全状态。",
+                            style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    HorizontalDivider()
-                    Text(
-                        text = "请立即前往 Root 管理器撤销 ${helper.packageName} 的 Root 授权：",
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Text(
-                        text = "• Magisk：打开 Magisk -> 超级用户 -> 关闭 Pi-Web Mobile 开关\n" +
-                            "• KernelSU：打开 KernelSU -> 超级用户 -> 找到 Pi-Web Mobile -> 关闭超级用户权限\n" +
-                            "• APatch：打开 APatch -> 超级用户 -> 找到 Pi-Web Mobile -> 取消授予 Root 权限\n\n" +
-                            "撤销后点击下方按钮复检，顶部卡片变绿即表示已回归零 Root 安全状态。",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
                 }
             },
             confirmButton = {

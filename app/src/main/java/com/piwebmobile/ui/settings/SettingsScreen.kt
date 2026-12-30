@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
@@ -273,13 +275,14 @@ fun SettingsScreen(
         installState is RootfsInstallState.SmokeTesting
     val isAnyBusy = busyMessage != null || isRootfsBusy
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    SelectionContainer {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
         Text("文件桥、保活与运行设置", style = MaterialTheme.typography.headlineSmall)
 
         if (busyMessage != null) {
@@ -523,29 +526,31 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text("容器网络代理（重启引擎生效）", style = MaterialTheme.typography.titleMedium)
-                OutlinedTextField(
-                    value = httpProxyInput,
-                    onValueChange = { httpProxyInput = it },
-                    label = { Text("HTTP_PROXY") },
-                    placeholder = { Text("例如 http://127.0.0.1:7890") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = httpsProxyInput,
-                    onValueChange = { httpsProxyInput = it },
-                    label = { Text("HTTPS_PROXY") },
-                    placeholder = { Text("例如 http://127.0.0.1:7890") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = noProxyInput,
-                    onValueChange = { noProxyInput = it },
-                    label = { Text("NO_PROXY") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                DisableSelection {
+                    OutlinedTextField(
+                        value = httpProxyInput,
+                        onValueChange = { httpProxyInput = it },
+                        label = { Text("HTTP_PROXY") },
+                        placeholder = { Text("例如 http://127.0.0.1:7890") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = httpsProxyInput,
+                        onValueChange = { httpsProxyInput = it },
+                        label = { Text("HTTPS_PROXY") },
+                        placeholder = { Text("例如 http://127.0.0.1:7890") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = noProxyInput,
+                        onValueChange = { noProxyInput = it },
+                        label = { Text("NO_PROXY") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = {
@@ -657,14 +662,16 @@ fun SettingsScreen(
                     Text("一键升级 @agegr/pi-web@latest")
                 }
 
-                OutlinedTextField(
-                    value = manifestUrlInput,
-                    onValueChange = { manifestUrlInput = it },
-                    label = { Text("Rootfs manifest.json URL") },
-                    singleLine = true,
-                    enabled = !isAnyBusy,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                DisableSelection {
+                    OutlinedTextField(
+                        value = manifestUrlInput,
+                        onValueChange = { manifestUrlInput = it },
+                        label = { Text("Rootfs manifest.json URL") },
+                        singleLine = true,
+                        enabled = !isAnyBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         enabled = !isAnyBusy && manifestUrlInput.trim().startsWith("http"),
@@ -705,6 +712,7 @@ fun SettingsScreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+        }
     }
 
     val deleteTarget = pendingDeleteEntry

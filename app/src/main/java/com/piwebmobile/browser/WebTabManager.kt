@@ -1,0 +1,543 @@
+package com.piwebmobile.browser
+
+import android.content.ComponentCallbacks2
+import android.os.Handler
+import android.os.Looper
+import com.piwebmobile.BuildConfig
+import com.piwebmobile.data.PreferencesStore
+import com.piwebmobile.engine.EngineLogStore
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.WebResponse
+
+@Serializable
+data class PersistedTabRecord(
+    val id: String,
+    val url: String,
+    val title: String = "Pi-Web",
+)
+
+data class WebTabUiState(
+    val id: String,
+    val url: String,
+    val title: String,
+    val progress: Int = 0,
+    val isLoading: Boolean = false,
+    val canGoBack: Boolean = false,
+    val canGoForward: Boolean = false,
+    val isHibernated: Boolean = false,
+    val isCrashed: Boolean = false,
+)
+
+data class TabPoolSnapshot(
+    val tabs: List<WebTabUiState> = emptyList(),
+    val activeTabId: String? = null,
+) {
+    val activeTab: WebTabUiState?
+        get() = tabs.firstOrNull { it.id == activeTabId }
+}
+
+private class ManagedTab(
+    val id: String,
+    var url: String,
+    var title: String,
+    var session: GeckoSession?,
+    var progress: Int = 0,
+    var isLoading: Boolean = false,
+    var canGoBack: Boolean = false,
+    var canGoForward: Boolean = false,
+    var isHibernated: Boolean = false,
+    var isCrashed: Boolean = false,
+    var lastAccessedAtMs: Long = System.currentTimeMillis(),
+) {
+    fun toUiState(): WebTabUiState = WebTabUiState(
+        id = id,
+        url = url,
+        title = title.ifBlank { "Pi-Web" },
+        progress = progress,
+        isLoading = isLoading,
+        canGoBack = canGoBack,
+        canGoForward = canGoForward,
+        isHibernated = isHibernated,
+        isCrashed = isCrashed,
+    )
+}
+
+/**
+ * Manages the pool of GeckoSessions bound to the single global GeckoRuntime.
+ *
+ * Key design choices from the v2.0 blueprint:
+ * - Every GeckoSession uses the same default non-isolated context (contextId = null,
+ *   usePrivateMode = false) so all tabs share the `pi_web_session_http` cookie and
+ *   Pi-Web's `SharedWorker` event hub.
+ * - Full-performance policy: switching tabs never destroys inactive sessions;
+ *   only `TRIM_MEMORY_RUNNING_CRITICAL` hibernates LRU inactive tabs and restores
+ *   their URL on revisit.
+ */
+class WebTabManager(
+    private val runtimeHolder: GeckoRuntimeHolder,
+    private val preferencesStore: PreferencesStore,
+    private val downloadManager: WebDownloadManager,
+    val promptController: WebPromptController,
+    private val logStore: EngineLogStore,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private val tabs = mutableListOf<ManagedTab>()
+    private var activeTabId: String? = null
+    private var restored = false
+    private var loadedAfterAuth = false
+
+    private val _snapshot = MutableStateFlow(TabPoolSnapshot())
+    val snapshot: StateFlow<TabPoolSnapshot> = _snapshot.asStateFlow()
+
+    private val _activeSession = MutableStateFlow<GeckoSession?>(null)
+    val activeSession: StateFlow<GeckoSession?> = _activeSession.asStateFlow()
+
+    init {
+        scope.launch {
+            runtimeHolder.authRefreshedEvents.collect {
+                mainHandler.post { reloadOpenTabs() }
+            }
+        }
+    }
+
+    /**
+     * Restores persisted tabs (or creates a default Pi-Web tab) and opens them once
+     * the local server is authenticated. Must be called on the Main thread.
+     */
+    fun initializeAndLoadAfterAuth() {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        if (restored && loadedAfterAuth) {
+            if (tabs.isEmpty()) {
+                createTab(GeckoRuntimeHolder.DEFAULT_PI_WEB_URL, select = true)
+            }
+            return
+        }
+
+        if (!restored) {
+            scope.launch {
+                val (savedJson, savedActiveId) = preferencesStore.loadSavedTabsState()
+                val restoredRecords = savedJson?.let { raw ->
+                    runCatching { json.decodeFromString<List<PersistedTabRecord>>(raw) }.getOrNull()
+                }.orEmpty().filter { it.url.isNotBlank() }
+
+                mainHandler.post {
+                    if (!restored) {
+                        restored = true
+                        if (restoredRecords.isEmpty()) {
+                            createTabInternal(
+                                id = UUID.randomUUID().toString(),
+                                url = GeckoRuntimeHolder.DEFAULT_PI_WEB_URL,
+                                title = "Pi-Web",
+                                select = true,
+                                loadImmediately = true,
+                            )
+                        } else {
+                            restoredRecords.forEach { rec ->
+                                createTabInternal(
+                                    id = rec.id,
+                                    url = rec.url,
+                                    title = rec.title,
+                                    select = false,
+                                    loadImmediately = true,
+                                )
+                            }
+                            val targetId = savedActiveId?.takeIf { id -> tabs.any { it.id == id } }
+                                ?: tabs.first().id
+                            selectTab(targetId)
+                        }
+                        loadedAfterAuth = true
+                        emitSnapshotAndPersist()
+                    }
+                }
+            }
+        } else if (!loadedAfterAuth) {
+            loadedAfterAuth = true
+            tabs.forEach { tab ->
+                ensureSessionOpen(tab, loadUrl = true)
+            }
+            updateActiveSessionFlow()
+            emitSnapshotAndPersist()
+        }
+    }
+
+    fun createTab(
+        url: String = GeckoRuntimeHolder.DEFAULT_PI_WEB_URL,
+        title: String = "Pi-Web",
+        select: Boolean = true,
+    ): String {
+        val id = UUID.randomUUID().toString()
+        runOnMain {
+            createTabInternal(
+                id = id,
+                url = url,
+                title = title,
+                select = select,
+                loadImmediately = true,
+            )
+            emitSnapshotAndPersist()
+        }
+        return id
+    }
+
+    fun openPiSessionInNewTab(sessionId: String, sessionName: String? = null): String {
+        val encoded = URLEncoder.encode(sessionId, StandardCharsets.UTF_8.name())
+        val url = "${GeckoRuntimeHolder.DEFAULT_PI_WEB_URL}?session=$encoded"
+        val title = sessionName?.takeIf { it.isNotBlank() } ?: "Pi Session"
+        return createTab(url = url, title = title, select = true)
+    }
+
+    fun selectTab(tabId: String) {
+        runOnMain {
+            val target = tabs.firstOrNull { it.id == tabId } ?: return@runOnMain
+            activeTabId = target.id
+            target.lastAccessedAtMs = System.currentTimeMillis()
+            if (target.session == null || target.isHibernated || target.isCrashed) {
+                target.isHibernated = false
+                target.isCrashed = false
+                ensureSessionOpen(target, loadUrl = true)
+            }
+            updateActiveSessionFlow()
+            emitSnapshotAndPersist()
+        }
+    }
+
+    fun closeTab(tabId: String) {
+        runOnMain {
+            val index = tabs.indexOfFirst { it.id == tabId }
+            if (index < 0) return@runOnMain
+            val removed = tabs.removeAt(index)
+            runCatching { removed.session?.close() }
+            removed.session = null
+
+            if (tabs.isEmpty()) {
+                createTabInternal(
+                    id = UUID.randomUUID().toString(),
+                    url = GeckoRuntimeHolder.DEFAULT_PI_WEB_URL,
+                    title = "Pi-Web",
+                    select = true,
+                    loadImmediately = true,
+                )
+            } else if (activeTabId == tabId) {
+                val nextIndex = index.coerceAtMost(tabs.lastIndex)
+                val nextTab = tabs[nextIndex]
+                activeTabId = nextTab.id
+                nextTab.lastAccessedAtMs = System.currentTimeMillis()
+                if (nextTab.session == null || nextTab.isHibernated) {
+                    nextTab.isHibernated = false
+                    ensureSessionOpen(nextTab, loadUrl = true)
+                }
+            }
+            updateActiveSessionFlow()
+            emitSnapshotAndPersist()
+        }
+    }
+
+    fun reloadActiveTab() {
+        runOnMain {
+            val tab = tabs.firstOrNull { it.id == activeTabId } ?: return@runOnMain
+            if (tab.session == null || tab.isHibernated || tab.isCrashed) {
+                tab.isHibernated = false
+                tab.isCrashed = false
+                ensureSessionOpen(tab, loadUrl = true)
+                updateActiveSessionFlow()
+            } else {
+                tab.session?.reload()
+            }
+            emitSnapshot()
+        }
+    }
+
+    fun reloadOpenTabs() {
+        runOnMain {
+            tabs.forEach { tab ->
+                val session = tab.session
+                if (session != null && session.isOpen && !tab.isHibernated) {
+                    session.reload()
+                }
+            }
+        }
+    }
+
+    fun goBackActiveTab(): Boolean {
+        val tab = tabs.firstOrNull { it.id == activeTabId } ?: return false
+        val session = tab.session ?: return false
+        if (!tab.canGoBack) return false
+        runOnMain { session.goBack(true) }
+        return true
+    }
+
+    fun activeTabUrl(): String? = tabs.firstOrNull { it.id == activeTabId }?.url
+
+    /**
+     * Memory-pressure policy: only hibernate LRU non-active tabs when Android reports
+     * TRIM_MEMORY_RUNNING_CRITICAL (or worse).
+     */
+    fun onTrimMemory(level: Int) {
+        if (level < ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) return
+        runOnMain {
+            val inactiveCandidates = tabs
+                .filter { it.id != activeTabId && it.session != null && !it.isHibernated }
+                .sortedBy { it.lastAccessedAtMs }
+
+            if (inactiveCandidates.isEmpty()) return@runOnMain
+            val toHibernateCount = ((inactiveCandidates.size + 1) / 2).coerceAtLeast(1)
+            inactiveCandidates.take(toHibernateCount).forEach { tab ->
+                logStore.appendHostLog("Memory critical (level=$level): hibernating LRU tab '${tab.title}'")
+                runCatching { tab.session?.close() }
+                tab.session = null
+                tab.isHibernated = true
+                tab.isLoading = false
+            }
+            emitSnapshot()
+        }
+    }
+
+    private fun createTabInternal(
+        id: String,
+        url: String,
+        title: String,
+        select: Boolean,
+        loadImmediately: Boolean,
+        existingSession: GeckoSession? = null,
+    ): ManagedTab {
+        val tab = ManagedTab(
+            id = id,
+            url = url,
+            title = title,
+            session = existingSession,
+        )
+        tabs.add(tab)
+        if (select || activeTabId == null) {
+            activeTabId = tab.id
+            tab.lastAccessedAtMs = System.currentTimeMillis()
+        }
+        if (existingSession != null) {
+            attachDelegates(tab, existingSession)
+            if (!existingSession.isOpen) {
+                existingSession.open(runtimeHolder.getOrCreateRuntime())
+            }
+            existingSession.setActive(true)
+        } else {
+            ensureSessionOpen(tab, loadUrl = loadImmediately)
+        }
+        if (activeTabId == tab.id) {
+            updateActiveSessionFlow()
+        }
+        return tab
+    }
+
+    private fun ensureSessionOpen(tab: ManagedTab, loadUrl: Boolean) {
+        val runtime = runtimeHolder.getOrCreateRuntime()
+        val session = tab.session ?: createConfiguredSession().also { tab.session = it }
+        attachDelegates(tab, session)
+        if (!session.isOpen) {
+            session.open(runtime)
+        }
+        // Keep open tabs active so concurrent SharedWorker streams continue running
+        session.setActive(true)
+        if (loadUrl && tab.url.isNotBlank()) {
+            session.loadUri(tab.url)
+        }
+    }
+
+    private fun createConfiguredSession(): GeckoSession {
+        val settings = GeckoSessionSettings.Builder()
+            .usePrivateMode(false)
+            .contextId(null)
+            .allowJavascript(true)
+            .suspendMediaWhenInactive(false)
+            .build()
+        return GeckoSession(settings)
+    }
+
+    private fun attachDelegates(tab: ManagedTab, session: GeckoSession) {
+        session.promptDelegate = promptController
+
+        session.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onLocationChange(
+                session: GeckoSession,
+                url: String?,
+                perms: List<GeckoSession.PermissionDelegate.ContentPermission>,
+                hasUserGesture: Boolean,
+            ) {
+                if (!url.isNullOrBlank() && url != "about:blank") {
+                    tab.url = url
+                    emitSnapshotAndPersist()
+                }
+            }
+
+            override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+                tab.canGoBack = canGoBack
+                emitSnapshot()
+            }
+
+            override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
+                tab.canGoForward = canGoForward
+                emitSnapshot()
+            }
+
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest,
+            ): GeckoResult<AllowOrDeny> {
+                val uri = request.uri
+                if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
+                    mainHandler.post {
+                        createTab(url = uri, select = true)
+                    }
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
+                return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+            }
+
+            override fun onNewSession(
+                session: GeckoSession,
+                uri: String,
+            ): GeckoResult<GeckoSession> {
+                val childSession = createConfiguredSession()
+                val childId = UUID.randomUUID().toString()
+                val initialUrl = uri.ifBlank { GeckoRuntimeHolder.DEFAULT_PI_WEB_URL }
+                createTabInternal(
+                    id = childId,
+                    url = initialUrl,
+                    title = "Pi-Web",
+                    select = true,
+                    loadImmediately = false,
+                    existingSession = childSession,
+                )
+                emitSnapshotAndPersist()
+                return GeckoResult.fromValue(childSession)
+            }
+        }
+
+        session.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onTitleChange(session: GeckoSession, title: String?) {
+                if (!title.isNullOrBlank()) {
+                    tab.title = title
+                    emitSnapshotAndPersist()
+                }
+            }
+
+            override fun onCloseRequest(session: GeckoSession) {
+                closeTab(tab.id)
+            }
+
+            override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
+                downloadManager.enqueueFromWebResponse(response)
+            }
+
+            override fun onCrash(session: GeckoSession) {
+                logStore.appendHostLog("GeckoSession crashed on tab '${tab.title}'; recovering...")
+                tab.isCrashed = true
+                tab.isLoading = false
+                if (tab.id == activeTabId) {
+                    runCatching { tab.session?.close() }
+                    tab.session = null
+                    tab.isCrashed = false
+                    ensureSessionOpen(tab, loadUrl = true)
+                    updateActiveSessionFlow()
+                }
+                emitSnapshot()
+            }
+
+            override fun onKill(session: GeckoSession) {
+                logStore.appendHostLog("GeckoSession content process killed on tab '${tab.title}'")
+                tab.isCrashed = true
+                tab.isLoading = false
+                if (tab.id == activeTabId) {
+                    runCatching { tab.session?.close() }
+                    tab.session = null
+                    tab.isCrashed = false
+                    ensureSessionOpen(tab, loadUrl = true)
+                    updateActiveSessionFlow()
+                }
+                emitSnapshot()
+            }
+        }
+
+        session.progressDelegate = object : GeckoSession.ProgressDelegate {
+            override fun onPageStart(session: GeckoSession, url: String) {
+                tab.isLoading = true
+                tab.progress = 10
+                emitSnapshot()
+            }
+
+            override fun onProgressChange(session: GeckoSession, progress: Int) {
+                tab.progress = progress.coerceIn(0, 100)
+                emitSnapshot()
+            }
+
+            override fun onPageStop(session: GeckoSession, success: Boolean) {
+                tab.isLoading = false
+                tab.progress = 100
+                emitSnapshot()
+            }
+        }
+
+        session.permissionDelegate = object : GeckoSession.PermissionDelegate {
+            override fun onContentPermissionRequest(
+                session: GeckoSession,
+                perm: GeckoSession.PermissionDelegate.ContentPermission,
+            ): GeckoResult<Int> {
+                val isLocalPiWeb = perm.uri.startsWith(
+                    "http://${BuildConfig.PI_WEB_HOST}:${BuildConfig.PI_WEB_PORT}",
+                )
+                val value = if (isLocalPiWeb) {
+                    GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                } else {
+                    GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+                }
+                return GeckoResult.fromValue(value)
+            }
+        }
+    }
+
+    private fun updateActiveSessionFlow() {
+        val active = tabs.firstOrNull { it.id == activeTabId }
+        _activeSession.value = active?.session
+    }
+
+    private fun emitSnapshot() {
+        _snapshot.value = TabPoolSnapshot(
+            tabs = tabs.map { it.toUiState() },
+            activeTabId = activeTabId,
+        )
+    }
+
+    private fun emitSnapshotAndPersist() {
+        emitSnapshot()
+        val persisted = tabs.map { PersistedTabRecord(id = it.id, url = it.url, title = it.title) }
+        val activeId = activeTabId
+        scope.launch {
+            val encoded = json.encodeToString(persisted)
+            preferencesStore.saveTabsState(encoded, activeId)
+        }
+    }
+
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
+}

@@ -1,0 +1,324 @@
+package com.piwebmobile.browser
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import com.piwebmobile.BuildConfig
+import com.piwebmobile.engine.AuthSecretManager
+import com.piwebmobile.engine.EngineLogStore
+import java.io.IOException
+import java.net.Proxy
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoRuntimeSettings
+import org.mozilla.geckoview.WebExtension
+
+sealed interface WebAuthState {
+    data object Idle : WebAuthState
+    data object Authenticating : WebAuthState
+    data object Authenticated : WebAuthState
+    data class Failed(val message: String) : WebAuthState
+}
+
+data class SessionRowContextMenuEvent(
+    val id: String,
+    val path: String,
+    val cwd: String,
+    val name: String,
+)
+
+/**
+ * Holds the single process-wide GeckoRuntime and manages silent authentication
+ * via the built-in `pi-auth` WebExtension.
+ *
+ * Authentication flow:
+ * 1. Native OkHttp performs same-origin `POST http://127.0.0.1:30141/api/web-auth`
+ *    with `{"password": "<PI_WEB_PASSWORD>"}` and extracts the signed
+ *    `pi_web_session_http` HttpOnly cookie value.
+ * 2. Native host sends ONLY the signed cookie value (never the raw password) over
+ *    `WebExtension.Port` to `pi-auth`, which writes it into GeckoRuntime's
+ *    HttpOnly cookie jar via `browser.cookies.set(...)`.
+ * 3. All GeckoSessions in the default context share this cookie jar and SharedWorker.
+ */
+class GeckoRuntimeHolder(
+    context: Context,
+    private val authSecretManager: AuthSecretManager,
+    private val logStore: EngineLogStore,
+) {
+    private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val authMutex = Mutex()
+
+    private val loopbackClient: OkHttpClient = OkHttpClient.Builder()
+        .proxy(Proxy.NO_PROXY)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .build()
+
+    @Volatile
+    private var runtimeInstance: GeckoRuntime? = null
+
+    @Volatile
+    private var extensionPort: WebExtension.Port? = null
+
+    @Volatile
+    private var portReadyDeferred: CompletableDeferred<WebExtension.Port> = CompletableDeferred()
+
+    private val pendingCookieResults = ConcurrentHashMap<String, CompletableDeferred<Result<Unit>>>()
+
+    private val _authState = MutableStateFlow<WebAuthState>(WebAuthState.Idle)
+    val authState: StateFlow<WebAuthState> = _authState.asStateFlow()
+
+    private val _authRefreshedEvents = MutableSharedFlow<Unit>(
+        replay = 0,
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val authRefreshedEvents: SharedFlow<Unit> = _authRefreshedEvents.asSharedFlow()
+
+    private val _sessionRowMenuEvents = MutableSharedFlow<SessionRowContextMenuEvent>(
+        replay = 0,
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val sessionRowMenuEvents: SharedFlow<SessionRowContextMenuEvent> = _sessionRowMenuEvents.asSharedFlow()
+
+    /**
+     * Returns (creating on Main thread if needed) the single global GeckoRuntime.
+     */
+    fun getOrCreateRuntime(): GeckoRuntime {
+        runtimeInstance?.let { return it }
+        check(Looper.myLooper() == Looper.getMainLooper()) {
+            "GeckoRuntime must be initialized on the Main thread"
+        }
+        synchronized(this) {
+            runtimeInstance?.let { return it }
+            val settings = GeckoRuntimeSettings.Builder()
+                .javaScriptEnabled(true)
+                .webFontsEnabled(true)
+                .allowInsecureConnections(GeckoRuntimeSettings.ALLOW_ALL)
+                .preferredColorScheme(GeckoRuntimeSettings.COLOR_SCHEME_SYSTEM)
+                .consoleOutput(BuildConfig.DEBUG)
+                .remoteDebuggingEnabled(BuildConfig.DEBUG)
+                .build()
+
+            val runtime = GeckoRuntime.create(appContext, settings)
+            runtimeInstance = runtime
+            installAuthExtension(runtime)
+            return runtime
+        }
+    }
+
+    /**
+     * Ensures the GeckoRuntime cookie jar has a valid `pi_web_session_http` HttpOnly cookie
+     * for `http://127.0.0.1:30141`. Safe to call repeatedly; serialized via [authMutex].
+     */
+    suspend fun ensureAuthenticated(forceRefresh: Boolean = false): Result<Unit> = authMutex.withLock {
+        if (!forceRefresh && _authState.value is WebAuthState.Authenticated) {
+            return Result.success(Unit)
+        }
+        _authState.value = WebAuthState.Authenticating
+        return try {
+            withContext(Dispatchers.Main) { getOrCreateRuntime() }
+            val cookieToken = withContext(Dispatchers.IO) { fetchSignedSessionCookieToken() }
+            injectCookieIntoGecko(cookieToken)
+            _authState.value = WebAuthState.Authenticated
+            logStore.appendHostLog("GeckoView silent authentication succeeded (HttpOnly cookie injected).")
+            if (forceRefresh) {
+                _authRefreshedEvents.tryEmit(Unit)
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            val msg = e.message ?: e.javaClass.simpleName
+            _authState.value = WebAuthState.Failed(msg)
+            logStore.appendHostLog("GeckoView silent authentication failed: $msg")
+            Result.failure(e)
+        }
+    }
+
+    fun resetAuthState() {
+        _authState.value = WebAuthState.Idle
+    }
+
+    private fun installAuthExtension(runtime: GeckoRuntime) {
+        val messageDelegate = object : WebExtension.MessageDelegate {
+            override fun onConnect(port: WebExtension.Port) {
+                logStore.appendHostLog("Built-in extension pi-auth connected native port.")
+                port.setDelegate(
+                    object : WebExtension.PortDelegate {
+                        override fun onPortMessage(message: Any, port: WebExtension.Port) {
+                            handleExtensionMessage(message)
+                        }
+
+                        override fun onDisconnect(port: WebExtension.Port) {
+                            if (extensionPort === port) {
+                                extensionPort = null
+                                portReadyDeferred = CompletableDeferred()
+                            }
+                            logStore.appendHostLog("Built-in extension pi-auth native port disconnected.")
+                        }
+                    },
+                )
+                extensionPort = port
+                if (!portReadyDeferred.isCompleted) {
+                    portReadyDeferred.complete(port)
+                }
+            }
+        }
+
+        runtime.webExtensionController
+            .ensureBuiltIn(EXTENSION_URI, EXTENSION_ID)
+            .accept(
+                { ext ->
+                    if (ext != null) {
+                        ext.setMessageDelegate(messageDelegate, NATIVE_APP_ID)
+                        logStore.appendHostLog("Built-in extension pi-auth installed (v${ext.metaData.version}).")
+                    }
+                },
+                { err ->
+                    logStore.appendHostLog("Failed to install pi-auth extension: ${err?.message ?: err}")
+                },
+            )
+    }
+
+    private fun handleExtensionMessage(message: Any) {
+        val json = message as? JSONObject ?: return
+        when (json.optString("type")) {
+            "ready" -> {
+                extensionPort?.let { port ->
+                    if (!portReadyDeferred.isCompleted) {
+                        portReadyDeferred.complete(port)
+                    }
+                }
+            }
+
+            "setCookieResult" -> {
+                val requestId = json.optString("requestId")
+                val ok = json.optBoolean("ok", false)
+                val error = json.optString("error", "Unknown cookie error")
+                val deferred = pendingCookieResults.remove(requestId)
+                if (ok) {
+                    deferred?.complete(Result.success(Unit))
+                } else {
+                    deferred?.complete(Result.failure(IOException(error)))
+                }
+            }
+
+            "authRequired" -> {
+                logStore.appendHostLog("pi-auth detected HTTP 401 on loopback; refreshing session cookie...")
+                scope.launch {
+                    ensureAuthenticated(forceRefresh = true)
+                }
+            }
+
+            "sessionRowContextMenu" -> {
+                val id = json.optString("id")
+                if (id.isNotBlank()) {
+                    _sessionRowMenuEvents.tryEmit(
+                        SessionRowContextMenuEvent(
+                            id = id,
+                            path = json.optString("path"),
+                            cwd = json.optString("cwd"),
+                            name = json.optString("name"),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun fetchSignedSessionCookieToken(): String {
+        val secret = authSecretManager.getOrCreateSecret()
+        val payload = JSONObject().put("password", secret).toString()
+        val request = Request.Builder()
+            .url(WEB_AUTH_URL)
+            .header("Origin", PI_WEB_ORIGIN)
+            .header("Sec-Fetch-Site", "same-origin")
+            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        loopbackClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException("POST /api/web-auth failed with HTTP ${response.code}")
+            }
+            val setCookies = response.headers("Set-Cookie")
+            val targetCookie = setCookies.firstOrNull { it.startsWith("$HTTP_SESSION_COOKIE_NAME=") }
+                ?: throw IOException("Response missing $HTTP_SESSION_COOKIE_NAME Set-Cookie header")
+            val token = targetCookie
+                .substringAfter("$HTTP_SESSION_COOKIE_NAME=")
+                .substringBefore(';')
+                .trim()
+            if (token.isEmpty()) {
+                throw IOException("Empty $HTTP_SESSION_COOKIE_NAME cookie token")
+            }
+            return token
+        }
+    }
+
+    private suspend fun injectCookieIntoGecko(token: String) {
+        val port = extensionPort ?: withTimeout(10_000L) {
+            portReadyDeferred.await()
+        }
+        val requestId = UUID.randomUUID().toString()
+        val resultDeferred = CompletableDeferred<Result<Unit>>()
+        pendingCookieResults[requestId] = resultDeferred
+
+        val message = JSONObject()
+            .put("type", "setCookie")
+            .put("requestId", requestId)
+            .put("name", HTTP_SESSION_COOKIE_NAME)
+            .put("value", token)
+            .put("maxAgeSeconds", SESSION_COOKIE_MAX_AGE_SECONDS)
+
+        mainHandler.post {
+            try {
+                port.postMessage(message)
+            } catch (t: Throwable) {
+                pendingCookieResults.remove(requestId)?.complete(Result.failure(t))
+            }
+        }
+
+        val outcome = try {
+            withTimeout(10_000L) { resultDeferred.await() }
+        } finally {
+            pendingCookieResults.remove(requestId)
+        }
+        outcome.getOrThrow()
+    }
+
+    companion object {
+        const val PI_WEB_ORIGIN = "http://${BuildConfig.PI_WEB_HOST}:${BuildConfig.PI_WEB_PORT}"
+        const val DEFAULT_PI_WEB_URL = "$PI_WEB_ORIGIN/"
+        private const val WEB_AUTH_URL = "$PI_WEB_ORIGIN/api/web-auth"
+        private const val HTTP_SESSION_COOKIE_NAME = "pi_web_session_http"
+        private const val SESSION_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30
+        private const val EXTENSION_URI = "resource://android/assets/extensions/pi-auth/"
+        private const val EXTENSION_ID = "pi-auth@piwebmobile.local"
+        private const val NATIVE_APP_ID = "piAuth"
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    }
+}

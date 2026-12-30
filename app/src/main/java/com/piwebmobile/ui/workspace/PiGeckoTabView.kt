@@ -1,0 +1,339 @@
+package com.piwebmobile.ui.workspace
+
+import android.net.Uri
+import android.view.ViewGroup
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.piwebmobile.browser.ActiveWebPrompt
+import com.piwebmobile.browser.WebPromptController
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoView
+
+/**
+ * Composable wrapper around a single reusable GeckoView attached to the currently
+ * selected GeckoSession.
+ *
+ * - Never closes the underlying GeckoSession on tab switch or recomposition,
+ *   preserving DOM state, scroll position, and live SharedWorker streams.
+ * - Adapts IME keyboard padding cleanly for Pi-Web chat inputs.
+ * - Handles GeckoView PromptDelegate dialogs and SAF file uploads.
+ */
+@Composable
+fun PiGeckoTabView(
+    session: GeckoSession?,
+    isLoading: Boolean,
+    progress: Int,
+    promptController: WebPromptController,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val activePrompt by promptController.activePrompt.collectAsState()
+    var geckoViewRef by remember { mutableStateOf<GeckoView?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            geckoViewRef?.releaseSession()
+            geckoViewRef = null
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .imePadding(),
+    ) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                GeckoView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                    geckoViewRef = this
+                    if (session != null) {
+                        setSession(session)
+                    }
+                }
+            },
+            update = { view ->
+                geckoViewRef = view
+                if (session == null) {
+                    if (view.session != null) {
+                        view.releaseSession()
+                    }
+                } else if (view.session !== session) {
+                    view.setSession(session)
+                }
+            },
+        )
+
+        if (isLoading && progress in 1..99) {
+            LinearProgressIndicator(
+                progress = { progress / 100f },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter),
+            )
+        }
+    }
+
+    WebPromptHost(
+        activePrompt = activePrompt,
+        promptController = promptController,
+        context = context,
+    )
+}
+
+@Composable
+private fun WebPromptHost(
+    activePrompt: ActiveWebPrompt?,
+    promptController: WebPromptController,
+    context: android.content.Context,
+) {
+    val singleFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        promptController.completeFilePicker(context, listOfNotNull(uri))
+    }
+
+    val multiFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris: List<Uri> ->
+        promptController.completeFilePicker(context, uris)
+    }
+
+    val folderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { uri: Uri? ->
+        promptController.completeFilePicker(context, listOfNotNull(uri))
+    }
+
+    LaunchedEffect(activePrompt) {
+        val filePrompt = activePrompt as? ActiveWebPrompt.FilePicker ?: return@LaunchedEffect
+        val mimeTypes = filePrompt.prompt.mimeTypes
+            ?.filter { it.isNotBlank() }
+            ?.toTypedArray()
+            ?.takeIf { it.isNotEmpty() }
+            ?: arrayOf("*/*")
+
+        when (filePrompt.prompt.type) {
+            GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE ->
+                multiFilePicker.launch(mimeTypes)
+
+            GeckoSession.PromptDelegate.FilePrompt.Type.FOLDER ->
+                folderPicker.launch(null)
+
+            else ->
+                singleFilePicker.launch(mimeTypes)
+        }
+    }
+
+    when (activePrompt) {
+        null, is ActiveWebPrompt.FilePicker -> Unit
+
+        is ActiveWebPrompt.Alert -> {
+            AlertDialog(
+                onDismissRequest = { promptController.dismissCurrent() },
+                title = { Text(activePrompt.prompt.title?.takeIf { it.isNotBlank() } ?: "提示") },
+                text = { Text(activePrompt.prompt.message.orEmpty()) },
+                confirmButton = {
+                    TextButton(onClick = { promptController.confirmAlert() }) {
+                        Text("确定")
+                    }
+                },
+            )
+        }
+
+        is ActiveWebPrompt.Confirm -> {
+            AlertDialog(
+                onDismissRequest = { promptController.dismissCurrent() },
+                title = { Text(activePrompt.prompt.title?.takeIf { it.isNotBlank() } ?: "确认") },
+                text = { Text(activePrompt.prompt.message.orEmpty()) },
+                confirmButton = {
+                    TextButton(onClick = { promptController.confirmButton(true) }) {
+                        Text("确定")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { promptController.confirmButton(false) }) {
+                        Text("取消")
+                    }
+                },
+            )
+        }
+
+        is ActiveWebPrompt.TextInput -> {
+            var inputText by remember(activePrompt) {
+                mutableStateOf(activePrompt.prompt.defaultValue.orEmpty())
+            }
+            AlertDialog(
+                onDismissRequest = { promptController.dismissCurrent() },
+                title = { Text(activePrompt.prompt.title?.takeIf { it.isNotBlank() } ?: "输入") },
+                text = {
+                    Column {
+                        if (!activePrompt.prompt.message.isNullOrBlank()) {
+                            Text(
+                                text = activePrompt.prompt.message!!,
+                                modifier = Modifier.padding(bottom = 8.dp),
+                            )
+                        }
+                        OutlinedTextField(
+                            value = inputText,
+                            onValueChange = { inputText = it },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { promptController.confirmText(inputText) }) {
+                        Text("确定")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { promptController.dismissCurrent() }) {
+                        Text("取消")
+                    }
+                },
+            )
+        }
+
+        is ActiveWebPrompt.BeforeUnload -> {
+            AlertDialog(
+                onDismissRequest = { promptController.confirmBeforeUnload(false) },
+                title = { Text("离开当前页面？") },
+                text = { Text("页面中可能存在尚未保存的更改，确定要离开吗？") },
+                confirmButton = {
+                    TextButton(onClick = { promptController.confirmBeforeUnload(true) }) {
+                        Text("离开")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { promptController.confirmBeforeUnload(false) }) {
+                        Text("留下")
+                    }
+                },
+            )
+        }
+
+        is ActiveWebPrompt.Choice -> {
+            val isMulti = activePrompt.prompt.type == GeckoSession.PromptDelegate.ChoicePrompt.Type.MULTIPLE
+            val flatChoices = remember(activePrompt) {
+                flattenChoices(activePrompt.prompt.choices)
+            }
+            val selectedIds = remember(activePrompt) {
+                mutableStateListOf<String>().apply {
+                    flatChoices.filter { it.selected }.forEach { add(it.id) }
+                }
+            }
+
+            AlertDialog(
+                onDismissRequest = { promptController.dismissCurrent() },
+                title = { Text(activePrompt.prompt.title?.takeIf { it.isNotBlank() } ?: "选择") },
+                text = {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        flatChoices.forEach { choice ->
+                            if (!choice.separator) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 2.dp),
+                                ) {
+                                    if (isMulti) {
+                                        val checked = choice.id in selectedIds
+                                        Checkbox(
+                                            checked = checked,
+                                            enabled = !choice.disabled,
+                                            onCheckedChange = { nowChecked ->
+                                                if (nowChecked) {
+                                                    if (choice.id !in selectedIds) selectedIds.add(choice.id)
+                                                } else {
+                                                    selectedIds.remove(choice.id)
+                                                }
+                                            },
+                                        )
+                                    } else {
+                                        RadioButton(
+                                            selected = selectedIds.firstOrNull() == choice.id,
+                                            enabled = !choice.disabled,
+                                            onClick = {
+                                                selectedIds.clear()
+                                                selectedIds.add(choice.id)
+                                                promptController.confirmChoice(arrayOf(choice.id))
+                                            },
+                                        )
+                                    }
+                                    Text(
+                                        text = choice.label,
+                                        modifier = Modifier.padding(start = 8.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    if (isMulti) {
+                        TextButton(
+                            onClick = { promptController.confirmChoice(selectedIds.toTypedArray()) },
+                        ) {
+                            Text("确定")
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { promptController.dismissCurrent() }) {
+                        Text("取消")
+                    }
+                },
+            )
+        }
+    }
+}
+
+private fun flattenChoices(
+    choices: Array<GeckoSession.PromptDelegate.ChoicePrompt.Choice>,
+): List<GeckoSession.PromptDelegate.ChoicePrompt.Choice> {
+    val result = mutableListOf<GeckoSession.PromptDelegate.ChoicePrompt.Choice>()
+    for (item in choices) {
+        val children = item.items
+        if (children != null && children.isNotEmpty()) {
+            result.addAll(flattenChoices(children))
+        } else {
+            result.add(item)
+        }
+    }
+    return result
+}

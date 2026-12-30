@@ -1,0 +1,362 @@
+package com.piwebmobile.engine
+
+import android.content.Context
+import id.or.oo.pr.engine.PdnBind
+import id.or.oo.pr.engine.PdnConfiguration
+import id.or.oo.pr.engine.PdnEvent
+import id.or.oo.pr.engine.PdnListener
+import id.or.oo.pr.engine.PdnOperations
+import id.or.oo.pr.engine.PdnResult
+import id.or.oo.pr.engine.PdnRuntime
+import id.or.oo.pr.engine.PdnTerminal
+import id.or.oo.pr.engine.PdnTerminalSession
+import id.or.oo.pr.engine.ProotHost
+import id.or.oo.pr.engine.PtyNative
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.nio.charset.StandardCharsets
+
+data class SmokeTestResult(
+    val success: Boolean,
+    val nodeVersion: String,
+    val piWebVersion: String,
+    val rawOutput: String,
+    val errorMessage: String? = null,
+)
+
+/**
+ * Pure-PRoot wrapper around io.github.emerladd:pdn-engine:1.3.0 (no chroot / no root).
+ *
+ * Mounts:
+ * - /workspace       -> filesDir/workspace
+ * - /root/.pi/agent  -> filesDir/pi-agent
+ *
+ * Security rule:
+ * - PI_WEB_PASSWORD and proxy env vars are ALWAYS injected via ProcessBuilder.environment(),
+ *   NEVER via PdnConfiguration.environment (--env CLI args), preventing /proc/<pid>/cmdline leaks.
+ */
+class PdnProotRuntime(
+    context: Context,
+    val rootfsBaseDir: File,
+    val workspaceDir: File,
+    val piAgentDir: File,
+    val cacheDir: File,
+) {
+    private val appContext = context.applicationContext
+
+    private val prootHost: ProotHost = object : ProotHost {
+        override val nativeLibDir: File = File(appContext.applicationInfo.nativeLibraryDir)
+        override val prefixDir: File = File(appContext.filesDir, "pdn-prefix")
+        override val homeDir: File = File(appContext.filesDir, "pdn-home")
+        override val packageName: String = appContext.packageName
+        override val cacheDir: File = this@PdnProotRuntime.cacheDir
+    }
+
+    val defaultRootfsDir: File
+        get() = File(rootfsBaseDir, ROOTFS_INSTANCE_NAME)
+
+    val pdnRuntime: PdnRuntime = PdnRuntime(
+        host = prootHost,
+        rootfsDir = rootfsBaseDir,
+        projectDir = workspaceDir,
+        configuration = defaultConfiguration(),
+    )
+
+    val operations: PdnOperations = PdnOperations(pdnRuntime)
+    val terminal: PdnTerminal = PdnTerminal(pdnRuntime)
+
+    fun ensureHostDirectories() {
+        listOf(
+            prootHost.prefixDir,
+            prootHost.homeDir,
+            cacheDir,
+            rootfsBaseDir,
+            workspaceDir,
+            piAgentDir,
+        ).forEach { dir ->
+            if (!dir.isDirectory && !dir.mkdirs()) {
+                throw IOException("Failed to create host directory: ${dir.absolutePath}")
+            }
+        }
+    }
+
+    fun isRootfsInstalled(instanceName: String = ROOTFS_INSTANCE_NAME): Boolean {
+        val dir = File(rootfsBaseDir, instanceName)
+        return dir.isDirectory &&
+            File(dir, "usr/local/bin/pi-mobile-boot.sh").isFile &&
+            File(dir, "usr/local/bin/node").isFile
+    }
+
+    fun ensureGuestNetworkFiles(instanceName: String = ROOTFS_INSTANCE_NAME) {
+        val root = File(rootfsBaseDir, instanceName)
+        val etcDir = File(root, "etc")
+        if (!etcDir.isDirectory) etcDir.mkdirs()
+
+        val resolvConf = File(etcDir, "resolv.conf")
+        val needsResolv = !resolvConf.isFile || resolvConf.length() == 0L ||
+            runCatching { !resolvConf.readText().contains("nameserver") }.getOrDefault(true)
+        if (needsResolv) {
+            if (resolvConf.exists()) resolvConf.delete()
+            resolvConf.writeText(
+                "nameserver 1.1.1.1\nnameserver 8.8.8.8\n",
+                StandardCharsets.UTF_8,
+            )
+        }
+
+        val hostsFile = File(etcDir, "hosts")
+        val needsHosts = !hostsFile.isFile || hostsFile.length() == 0L ||
+            runCatching { !hostsFile.readText().contains("127.0.0.1") }.getOrDefault(true)
+        if (needsHosts) {
+            hostsFile.writeText(
+                "127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n",
+                StandardCharsets.UTF_8,
+            )
+        }
+    }
+
+    /**
+     * Builds the ProcessBuilder to launch `/usr/local/bin/pi-mobile-boot.sh` inside PRoot.
+     * Sensitive secrets (PI_WEB_PASSWORD) and optional proxy vars are passed exclusively via
+     * process environment variables (inherited by PRoot and guest), never on argv.
+     */
+    fun buildPiWebServerProcess(
+        piWebPassword: String,
+        extraEnv: Map<String, String> = emptyMap(),
+        instanceName: String = ROOTFS_INSTANCE_NAME,
+    ): ProcessBuilder {
+        require(piWebPassword.isNotBlank()) { "PI_WEB_PASSWORD must not be blank" }
+        ensureHostDirectories()
+        ensureGuestNetworkFiles(instanceName)
+
+        val builder = pdnRuntime.exec(
+            name = instanceName,
+            command = listOf("/usr/local/bin/pi-mobile-boot.sh"),
+            configuration = defaultConfiguration(),
+        )
+
+        val env = builder.environment()
+        env["PROOT_NO_SECCOMP"] = "1"
+        env["LANG"] = "C.UTF-8"
+        env["LC_ALL"] = "C.UTF-8"
+        env["PI_WEB_PASSWORD"] = piWebPassword
+        env["PI_WEB_NO_OPEN"] = "1"
+        env["PI_WEB_SKIP_VERSION_CHECK"] = "1"
+        env["PI_WEB_HOSTNAME"] = "127.0.0.1"
+        env["PORT"] = "30141"
+        env["PI_WEB_IDLE_TIMEOUT_MS"] = "0"
+        extraEnv.forEach { (key, value) ->
+            if (key.isNotBlank() && !key.contains('=')) {
+                env[key] = value
+            }
+        }
+        return builder
+    }
+
+    /**
+     * Builds a ProcessBuilder for an interactive Bash login shell in `/workspace`.
+     */
+    fun buildInteractiveShellProcess(
+        extraEnv: Map<String, String> = emptyMap(),
+        instanceName: String = ROOTFS_INSTANCE_NAME,
+    ): ProcessBuilder {
+        ensureHostDirectories()
+        ensureGuestNetworkFiles(instanceName)
+
+        val builder = pdnRuntime.login(
+            name = instanceName,
+            configuration = defaultConfiguration(),
+        )
+        val env = builder.environment()
+        env["PROOT_NO_SECCOMP"] = "1"
+        env["TERM"] = "xterm-256color"
+        env["LANG"] = "C.UTF-8"
+        env["LC_ALL"] = "C.UTF-8"
+        extraEnv.forEach { (key, value) ->
+            if (key.isNotBlank() && !key.contains('=')) {
+                env[key] = value
+            }
+        }
+        return builder
+    }
+
+    /**
+     * Runs `node -v && pi-web version` inside the target rootfs instance to verify it is runnable.
+     */
+    fun runSmokeTest(instanceName: String = ROOTFS_INSTANCE_NAME): SmokeTestResult {
+        ensureHostDirectories()
+        ensureGuestNetworkFiles(instanceName)
+
+        val stdoutBuf = ByteArrayOutputStream()
+        val stderrBuf = ByteArrayOutputStream()
+
+        val builder = pdnRuntime.exec(
+            name = instanceName,
+            command = listOf("/bin/bash", "-lc", "node -v && pi-web version"),
+            configuration = defaultConfiguration(),
+        )
+        builder.environment()["PROOT_NO_SECCOMP"] = "1"
+
+        val result: PdnResult = try {
+            operations.run(
+                builder,
+                object : PdnListener {
+                    override fun onStdout(data: ByteArray) {
+                        stdoutBuf.write(data)
+                    }
+
+                    override fun onStderr(data: ByteArray) {
+                        stderrBuf.write(data)
+                    }
+
+                    override fun onEvent(event: PdnEvent) = Unit
+                },
+            )
+        } catch (e: Exception) {
+            return SmokeTestResult(
+                success = false,
+                nodeVersion = "",
+                piWebVersion = "",
+                rawOutput = "",
+                errorMessage = e.message ?: e.javaClass.simpleName,
+            )
+        }
+
+        val outText = stdoutBuf.toString(StandardCharsets.UTF_8).trim()
+        val errText = stderrBuf.toString(StandardCharsets.UTF_8).trim()
+        val lines = outText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val nodeVer = lines.firstOrNull { it.startsWith("v") } ?: lines.getOrNull(0).orEmpty()
+        val piWebVer = lines.getOrNull(1).orEmpty()
+
+        return if (result.isSuccess && nodeVer.isNotEmpty() && piWebVer.isNotEmpty()) {
+            SmokeTestResult(
+                success = true,
+                nodeVersion = nodeVer,
+                piWebVersion = piWebVer,
+                rawOutput = outText,
+            )
+        } else {
+            val detail = listOfNotNull(
+                result.message?.takeIf { it.isNotBlank() },
+                errText.takeIf { it.isNotBlank() },
+                outText.takeIf { it.isNotBlank() },
+            ).joinToString(" | ")
+            SmokeTestResult(
+                success = false,
+                nodeVersion = nodeVer,
+                piWebVersion = piWebVer,
+                rawOutput = outText,
+                errorMessage = detail.ifEmpty { "Smoke test failed (exit=${result.exitCode})" },
+            )
+        }
+    }
+
+    /**
+     * Upgrades `@agegr/pi-web` globally inside the container using the official npmjs registry.
+     */
+    fun upgradePiWebLatest(
+        extraEnv: Map<String, String> = emptyMap(),
+        instanceName: String = ROOTFS_INSTANCE_NAME,
+        onOutputLine: (String) -> Unit = {},
+    ): SmokeTestResult {
+        ensureHostDirectories()
+        ensureGuestNetworkFiles(instanceName)
+
+        val builder = pdnRuntime.exec(
+            name = instanceName,
+            command = listOf(
+                "/bin/bash",
+                "-lc",
+                "npm config set registry https://registry.npmjs.org/ && npm install -g @agegr/pi-web@latest && npm cache clean --force",
+            ),
+            configuration = defaultConfiguration(),
+        )
+        val env = builder.environment()
+        env["PROOT_NO_SECCOMP"] = "1"
+        env["LANG"] = "C.UTF-8"
+        extraEnv.forEach { (k, v) ->
+            if (k.isNotBlank() && !k.contains('=')) env[k] = v
+        }
+
+        val combined = StringBuilder()
+        val result: PdnResult = try {
+            operations.run(
+                builder,
+                object : PdnListener {
+                    override fun onStdout(data: ByteArray) {
+                        val text = String(data, StandardCharsets.UTF_8)
+                        combined.append(text)
+                        text.lines().filter { it.isNotBlank() }.forEach(onOutputLine)
+                    }
+
+                    override fun onStderr(data: ByteArray) {
+                        val text = String(data, StandardCharsets.UTF_8)
+                        combined.append(text)
+                        text.lines().filter { it.isNotBlank() }.forEach(onOutputLine)
+                    }
+                },
+            )
+        } catch (e: Exception) {
+            return SmokeTestResult(
+                success = false,
+                nodeVersion = "",
+                piWebVersion = "",
+                rawOutput = combined.toString(),
+                errorMessage = e.message ?: e.javaClass.simpleName,
+            )
+        }
+
+        if (!result.isSuccess) {
+            return SmokeTestResult(
+                success = false,
+                nodeVersion = "",
+                piWebVersion = "",
+                rawOutput = combined.toString(),
+                errorMessage = result.message ?: "npm upgrade exited with ${result.exitCode}",
+            )
+        }
+        return runSmokeTest(instanceName)
+    }
+
+    /**
+     * Terminates an entire PRoot + Node process group safely:
+     * sends SIGTERM to `-pgid`, waits up to [gracePeriodMs] (3000ms default),
+     * then sends SIGKILL to `-pgid` and reaps the child before closing the PTY fd.
+     */
+    fun terminateProcessGroup(session: PdnTerminalSession, gracePeriodMs: Long = 3_000L) {
+        val pid = session.pid
+        try {
+            if (session.poll() == null) {
+                PtyNative.signal(pid, SIGTERM)
+                val exited = runCatching { session.waitFor(gracePeriodMs) }.getOrNull()
+                if (exited == null && runCatching { session.poll() }.getOrNull() == null) {
+                    PtyNative.signal(pid, SIGKILL)
+                    runCatching { session.waitFor(1_500L) }
+                }
+            }
+        } catch (_: Throwable) {
+            runCatching { PtyNative.signal(pid, SIGKILL) }
+        } finally {
+            runCatching { session.close() }
+        }
+    }
+
+    private fun defaultConfiguration(): PdnConfiguration {
+        val binds = listOf(
+            PdnBind(workspaceDir, "/workspace"),
+            PdnBind(piAgentDir, "/root/.pi/agent"),
+        )
+        return PdnConfiguration(
+            "root",
+            "/workspace",
+            binds,
+            emptyMap(),
+        )
+    }
+
+    companion object {
+        const val ROOTFS_INSTANCE_NAME = "debian-pi"
+        private const val SIGTERM = 15
+        private const val SIGKILL = 9
+    }
+}

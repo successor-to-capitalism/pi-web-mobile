@@ -1,0 +1,130 @@
+name: Build ARM64 Rootfs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "rootfs/**"
+      - ".github/workflows/build-rootfs.yml"
+    tags:
+      - "rootfs-v*"
+  pull_request:
+    paths:
+      - "rootfs/**"
+      - ".github/workflows/build-rootfs.yml"
+  workflow_dispatch:
+    inputs:
+      node_version:
+        description: "Node.js 22.x ARM64 version (e.g. 22.24.0)"
+        required: false
+        default: "22.24.0"
+      pi_web_version:
+        description: "@agegr/pi-web npm version or tag (e.g. latest or 0.26.1)"
+        required: false
+        default: "latest"
+      release_tag:
+        description: "Release tag to publish (leave empty for rootfs-vYYYYMMDD-HHMM)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-rootfs:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Resolve build parameters
+        id: params
+        shell: bash
+        run: |
+          NODE_VER="${{ github.event.inputs.node_version || '22.24.0' }}"
+          PI_WEB_VER="${{ github.event.inputs.pi_web_version || 'latest' }}"
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            TAG="${{ github.ref_name }}"
+          elif [[ -n "${{ github.event.inputs.release_tag }}" ]]; then
+            TAG="${{ github.event.inputs.release_tag }}"
+          else
+            TAG="rootfs-v$(date -u +%Y%m%d-%H%M)"
+          fi
+          echo "node_version=${NODE_VER}" >> "$GITHUB_OUTPUT"
+          echo "pi_web_version=${PI_WEB_VER}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Debian Bookworm ARM64 Rootfs image
+        run: |
+          docker build \
+            --platform linux/arm64 \
+            --build-arg NODE_VERSION="${{ steps.params.outputs.node_version }}" \
+            --build-arg PI_WEB_VERSION="${{ steps.params.outputs.pi_web_version }}" \
+            -t pi-web-mobile-rootfs:build \
+            ./rootfs
+
+      - name: Export and compress rootfs-arm64.tar.xz
+        id: export
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+
+          NODE_ACTUAL="$(docker run --rm pi-web-mobile-rootfs:build node -v | tr -d '\r\n')"
+          PI_WEB_ACTUAL="$(docker run --rm pi-web-mobile-rootfs:build pi-web version | tr -d '\r\n')"
+
+          CID="$(docker create --platform linux/arm64 pi-web-mobile-rootfs:build /bin/true)"
+          trap 'docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
+
+          docker export "$CID" | xz -T0 -6 -c > dist/rootfs-arm64.tar.xz
+          (cd dist && sha256sum rootfs-arm64.tar.xz > SHA256SUMS)
+
+          SHA256="$(awk '{print $1}' dist/SHA256SUMS)"
+          SIZE_BYTES="$(stat -c%s dist/rootfs-arm64.tar.xz)"
+          TAG="${{ steps.params.outputs.release_tag }}"
+          DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/rootfs-arm64.tar.xz"
+
+          jq -n \
+            --arg rootfsVersion "$TAG" \
+            --arg piWebVersion "$PI_WEB_ACTUAL" \
+            --arg nodeVersion "$NODE_ACTUAL" \
+            --arg url "$DOWNLOAD_URL" \
+            --arg sha256 "$SHA256" \
+            --argjson sizeBytes "$SIZE_BYTES" \
+            --arg builtAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{
+              rootfsVersion: $rootfsVersion,
+              piWebVersion: $piWebVersion,
+              nodeVersion: $nodeVersion,
+              arch: "arm64-v8a",
+              url: $url,
+              sha256: $sha256,
+              sizeBytes: $sizeBytes,
+              builtAt: $builtAt
+            }' > dist/manifest.json
+
+          cat dist/manifest.json
+
+      - name: Upload Rootfs build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rootfs-arm64-${{ steps.params.outputs.release_tag }}
+          path: |
+            dist/rootfs-arm64.tar.xz
+            dist/manifest.json
+            dist/SHA256SUMS
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/rootfs-v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.params.outputs.release_tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/rootfs-arm64.tar.xz dist/manifest.json dist/SHA256SUMS --clobber
+          else
+            gh release create "$TAG" dist/rootfs-arm64.tar.xz dist/manifest.json dist/SHA256SUMS \
+              --title "Pi-Web Mobile Rootfs ${TAG}" \
+              --notes "Prebuilt Debian Bookworm ARM64 rootfs with Node.js and @agegr/pi-web. See manifest.json for SHA-256 and version details."
+          fi

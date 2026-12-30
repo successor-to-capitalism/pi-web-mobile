@@ -1,0 +1,564 @@
+package com.piwebmobile.storage
+
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import androidx.documentfile.provider.DocumentFile
+import com.piwebmobile.engine.EngineLogStore
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.OutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
+import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream
+
+data class WorkspaceEntryInfo(
+    val name: String,
+    val file: File,
+    val isDirectory: Boolean,
+    val sizeBytes: Long,
+    val lastModifiedMs: Long,
+)
+
+data class TransferSummary(
+    val title: String,
+    val filesCount: Int,
+    val bytesProcessed: Long,
+    val targetDescription: String,
+)
+
+/**
+ * Private workspace file bridge adhering strictly to Android SAF (zero MANAGE_EXTERNAL_STORAGE).
+ *
+ * Supports:
+ * - Importing single/multiple files into `filesDir/workspace`
+ * - Importing `.zip` / `.tar.gz` / `.tgz` archives with automatic extraction into `/workspace/<name>`
+ * - Importing an external SAF folder recursively into `/workspace/<name>`
+ * - Exporting any workspace project or file as `.zip`, `.tar.gz`, or raw file via SAF / Downloads
+ * - Backing up & restoring `filesDir/pi-agent` (`~/.pi/agent`) with optional credential exclusion
+ */
+class WorkspaceTransferManager(
+    context: Context,
+    private val workspaceDir: File,
+    private val piAgentDir: File,
+    private val logStore: EngineLogStore,
+) {
+    private val appContext = context.applicationContext
+
+    suspend fun listWorkspaceEntries(): List<WorkspaceEntryInfo> = withContext(Dispatchers.IO) {
+        if (!workspaceDir.isDirectory) workspaceDir.mkdirs()
+        workspaceDir.listFiles()
+            .orEmpty()
+            .map { file ->
+                WorkspaceEntryInfo(
+                    name = file.name,
+                    file = file,
+                    isDirectory = file.isDirectory,
+                    sizeBytes = if (file.isDirectory) directorySizeBytes(file) else file.length(),
+                    lastModifiedMs = file.lastModified(),
+                )
+            }
+            .sortedWith(compareByDescending<WorkspaceEntryInfo> { it.isDirectory }.thenBy { it.name.lowercase() })
+    }
+
+    suspend fun deleteWorkspaceEntry(name: String): Boolean = withContext(Dispatchers.IO) {
+        val target = resolveSafeChild(workspaceDir, name)
+        val deleted = target.deleteRecursively()
+        if (deleted) {
+            logStore.appendHostLog("Deleted workspace entry: $name")
+        }
+        deleted
+    }
+
+    /**
+     * Imports one or more user-selected SAF files directly into `/workspace`.
+     */
+    suspend fun importFiles(uris: List<Uri>): TransferSummary = withContext(Dispatchers.IO) {
+        if (!workspaceDir.isDirectory) workspaceDir.mkdirs()
+        var count = 0
+        var bytes = 0L
+        for (uri in uris) {
+            currentCoroutineContext().ensureActive()
+            val displayName = sanitizeName(queryDisplayName(uri) ?: "imported-${System.currentTimeMillis()}")
+            val target = uniqueFile(workspaceDir, displayName)
+            appContext.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(target).use { output ->
+                    bytes += input.copyTo(output, bufferSize = 32 * 1024)
+                }
+                count++
+            } ?: throw IOException("Unable to read selected file: $displayName")
+        }
+        logStore.appendHostLog("Imported $count file(s) ($bytes bytes) into /workspace")
+        TransferSummary(
+            title = "导入文件完成",
+            filesCount = count,
+            bytesProcessed = bytes,
+            targetDescription = "/workspace",
+        )
+    }
+
+    /**
+     * Imports a `.zip`, `.tar.gz`, or `.tgz` archive via SAF and extracts it into `/workspace/<archiveName>`.
+     */
+    suspend fun importArchiveToWorkspace(uri: Uri): TransferSummary = withContext(Dispatchers.IO) {
+        if (!workspaceDir.isDirectory) workspaceDir.mkdirs()
+        val displayName = sanitizeName(queryDisplayName(uri) ?: "project.zip")
+        val lower = displayName.lowercase()
+        val folderName = when {
+            lower.endsWith(".tar.gz") -> displayName.dropLast(7)
+            lower.endsWith(".tgz") -> displayName.dropLast(4)
+            lower.endsWith(".zip") -> displayName.dropLast(4)
+            else -> throw IOException("仅支持 .zip / .tar.gz / .tgz 压缩包（当前：$displayName）")
+        }.ifBlank { "imported-project" }
+
+        val destDir = uniqueDirectory(workspaceDir, sanitizeName(folderName))
+        if (!destDir.mkdirs()) {
+            throw IOException("无法创建目标目录：${destDir.name}")
+        }
+
+        val result = try {
+            appContext.contentResolver.openInputStream(uri)?.use { raw ->
+                when {
+                    lower.endsWith(".zip") -> extractZipSafely(raw, destDir)
+                    else -> extractTarGzSafely(raw, destDir)
+                }
+            } ?: throw IOException("无法读取压缩包：$displayName")
+        } catch (e: Exception) {
+            destDir.deleteRecursively()
+            throw e
+        }
+
+        logStore.appendHostLog(
+            "Extracted archive '$displayName' (${result.first} files, ${result.second} bytes) -> /workspace/${destDir.name}"
+        )
+        TransferSummary(
+            title = "压缩包导入完成",
+            filesCount = result.first,
+            bytesProcessed = result.second,
+            targetDescription = "/workspace/${destDir.name}",
+        )
+    }
+
+    /**
+     * Recursively copies a user-selected SAF directory tree into `/workspace/<folderName>`.
+     */
+    suspend fun importFolderTree(treeUri: Uri): TransferSummary = withContext(Dispatchers.IO) {
+        if (!workspaceDir.isDirectory) workspaceDir.mkdirs()
+        val rootDoc = DocumentFile.fromTreeUri(appContext, treeUri)
+            ?: throw IOException("无法访问所选外部目录")
+        val baseName = sanitizeName(rootDoc.name ?: "imported-folder")
+        val destDir = uniqueDirectory(workspaceDir, baseName)
+        if (!destDir.mkdirs()) {
+            throw IOException("无法创建目标目录：${destDir.name}")
+        }
+
+        var count = 0
+        var bytes = 0L
+
+        suspend fun copyTree(doc: DocumentFile, targetDir: File) {
+            for (child in doc.listFiles()) {
+                currentCoroutineContext().ensureActive()
+                val childName = sanitizeName(child.name ?: continue)
+                val dest = resolveSafeChild(targetDir, childName)
+                if (child.isDirectory) {
+                    if (!dest.isDirectory && !dest.mkdirs()) {
+                        throw IOException("无法创建子目录：$childName")
+                    }
+                    copyTree(child, dest)
+                } else if (child.isFile) {
+                    appContext.contentResolver.openInputStream(child.uri)?.use { input ->
+                        FileOutputStream(dest).use { output ->
+                            bytes += input.copyTo(output, bufferSize = 32 * 1024)
+                        }
+                        count++
+                    }
+                }
+            }
+        }
+
+        try {
+            copyTree(rootDoc, destDir)
+        } catch (e: Exception) {
+            destDir.deleteRecursively()
+            throw e
+        }
+
+        logStore.appendHostLog("Imported folder '$baseName' ($count files, $bytes bytes) -> /workspace/${destDir.name}")
+        TransferSummary(
+            title = "目录导入完成",
+            filesCount = count,
+            bytesProcessed = bytes,
+            targetDescription = "/workspace/${destDir.name}",
+        )
+    }
+
+    /**
+     * Exports a workspace entry (file or directory) as a `.zip` archive to a SAF target URI.
+     */
+    suspend fun exportWorkspaceEntryAsZip(entryName: String, destinationUri: Uri): TransferSummary =
+        withContext(Dispatchers.IO) {
+            val source = resolveSafeChild(workspaceDir, entryName)
+            if (!source.exists()) throw IOException("未找到工作区条目：$entryName")
+            val (files, bytes) = appContext.contentResolver.openOutputStream(destinationUri)?.use { out ->
+                writeZipArchive(source, out, filter = { true })
+            } ?: throw IOException("无法写入目标导出文件")
+            logStore.appendHostLog("Exported /workspace/$entryName as ZIP ($files files, $bytes bytes)")
+            TransferSummary("导出 ZIP 完成", files, bytes, entryName)
+        }
+
+    /**
+     * Exports a workspace entry (file or directory) as a `.tar.gz` archive to a SAF target URI.
+     */
+    suspend fun exportWorkspaceEntryAsTarGz(entryName: String, destinationUri: Uri): TransferSummary =
+        withContext(Dispatchers.IO) {
+            val source = resolveSafeChild(workspaceDir, entryName)
+            if (!source.exists()) throw IOException("未找到工作区条目：$entryName")
+            val (files, bytes) = appContext.contentResolver.openOutputStream(destinationUri)?.use { out ->
+                writeTarGzArchive(source, out, filter = { true })
+            } ?: throw IOException("无法写入目标导出文件")
+            logStore.appendHostLog("Exported /workspace/$entryName as tar.gz ($files files, $bytes bytes)")
+            TransferSummary("导出 tar.gz 完成", files, bytes, entryName)
+        }
+
+    /**
+     * Exports a single file from `/workspace` directly to system `Downloads/`.
+     */
+    suspend fun exportSingleFileToDownloads(entryName: String): TransferSummary = withContext(Dispatchers.IO) {
+        val source = resolveSafeChild(workspaceDir, entryName)
+        if (!source.isFile) throw IOException("仅单文件可直接导出到 Downloads，目录请导出为压缩包")
+        val bytes = source.length()
+        val savedDesc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = appContext.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, source.name)
+                put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IOException("无法创建 Downloads 条目")
+            try {
+                resolver.openOutputStream(uri)?.use { out ->
+                    FileInputStream(source).use { it.copyTo(out, 32 * 1024) }
+                } ?: throw IOException("无法写入 Downloads")
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                "Downloads/${source.name}"
+            } catch (e: Exception) {
+                resolver.delete(uri, null, null)
+                throw e
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val dlDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            if (!dlDir.isDirectory) dlDir.mkdirs()
+            val target = uniqueFile(dlDir, source.name)
+            FileInputStream(source).use { input ->
+                FileOutputStream(target).use { output -> input.copyTo(output, 32 * 1024) }
+            }
+            target.absolutePath
+        }
+        logStore.appendHostLog("Exported single file /workspace/$entryName -> $savedDesc")
+        TransferSummary("文件已导出", 1, bytes, savedDesc)
+    }
+
+    /**
+     * Backs up `filesDir/pi-agent` (`~/.pi/agent`) to a `.tar.gz` via SAF.
+     * When [includeCredentials] is false, sensitive auth/key/secret files are skipped.
+     */
+    suspend fun backupPiAgentConfig(
+        destinationUri: Uri,
+        includeCredentials: Boolean,
+    ): TransferSummary = withContext(Dispatchers.IO) {
+        if (!piAgentDir.isDirectory) piAgentDir.mkdirs()
+        val (files, bytes) = appContext.contentResolver.openOutputStream(destinationUri)?.use { out ->
+            writeTarGzArchive(
+                source = piAgentDir,
+                outputStream = out,
+                includeRootFolderName = false,
+                filter = { relPath ->
+                    includeCredentials || !isLikelyCredentialPath(relPath)
+                },
+            )
+        } ?: throw IOException("无法写入 pi-agent 备份文件")
+
+        logStore.appendHostLog(
+            "Backed up pi-agent config ($files files, $bytes bytes, includeCredentials=$includeCredentials)"
+        )
+        TransferSummary(
+            title = "Pi-Agent 备份完成",
+            filesCount = files,
+            bytesProcessed = bytes,
+            targetDescription = if (includeCredentials) "含凭据文件" else "已排除凭据文件",
+        )
+    }
+
+    /**
+     * Restores `filesDir/pi-agent` from a `.tar.gz` / `.tgz` / `.zip` backup via SAF.
+     * Extracts to a staging directory first to protect existing state on corrupt archives.
+     */
+    suspend fun restorePiAgentConfig(sourceUri: Uri): TransferSummary = withContext(Dispatchers.IO) {
+        if (!piAgentDir.isDirectory) piAgentDir.mkdirs()
+        val displayName = (queryDisplayName(sourceUri) ?: "backup.tar.gz").lowercase()
+        val staging = File(appContext.cacheDir, "pi-agent-restore-${System.currentTimeMillis()}")
+        if (!staging.mkdirs()) throw IOException("无法创建恢复暂存目录")
+
+        try {
+            val (files, bytes) = appContext.contentResolver.openInputStream(sourceUri)?.use { raw ->
+                if (displayName.endsWith(".zip")) {
+                    extractZipSafely(raw, staging)
+                } else {
+                    extractTarGzSafely(raw, staging)
+                }
+            } ?: throw IOException("无法读取所选备份文件")
+
+            // Copy staged files into piAgentDir (preserving any existing files not overwritten)
+            copyDirectoryContents(staging, piAgentDir)
+            logStore.appendHostLog("Restored pi-agent config ($files files, $bytes bytes)")
+            TransferSummary(
+                title = "Pi-Agent 恢复完成",
+                filesCount = files,
+                bytesProcessed = bytes,
+                targetDescription = "/root/.pi/agent",
+            )
+        } finally {
+            staging.deleteRecursively()
+        }
+    }
+
+    private suspend fun extractZipSafely(input: java.io.InputStream, destDir: File): Pair<Int, Long> {
+        var files = 0
+        var bytes = 0L
+        ZipInputStream(BufferedInputStream(input)).use { zis ->
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val entry: ZipEntry = zis.nextEntry ?: break
+                val target = resolveSafeArchiveEntry(destDir, entry.name)
+                if (entry.isDirectory) {
+                    target.mkdirs()
+                } else {
+                    target.parentFile?.mkdirs()
+                    FileOutputStream(target).use { out ->
+                        bytes += zis.copyTo(out, bufferSize = 32 * 1024)
+                    }
+                    files++
+                }
+                zis.closeEntry()
+            }
+        }
+        return files to bytes
+    }
+
+    private suspend fun extractTarGzSafely(input: java.io.InputStream, destDir: File): Pair<Int, Long> {
+        var files = 0
+        var bytes = 0L
+        GzipCompressorInputStream(BufferedInputStream(input)).use { gzis ->
+            TarArchiveInputStream(gzis).use { tis ->
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val entry = tis.nextEntry ?: break
+                    if (entry.isSymbolicLink || entry.isLink) continue
+                    val target = resolveSafeArchiveEntry(destDir, entry.name)
+                    if (entry.isDirectory) {
+                        target.mkdirs()
+                    } else if (entry.isFile) {
+                        target.parentFile?.mkdirs()
+                        FileOutputStream(target).use { out ->
+                            bytes += tis.copyTo(out, bufferSize = 32 * 1024)
+                        }
+                        files++
+                    }
+                }
+            }
+        }
+        return files to bytes
+    }
+
+    private suspend fun writeZipArchive(
+        source: File,
+        outputStream: OutputStream,
+        filter: (String) -> Boolean,
+    ): Pair<Int, Long> {
+        var files = 0
+        var bytes = 0L
+        ZipOutputStream(BufferedOutputStream(outputStream)).use { zos ->
+            val baseParent = source.parentFile ?: source
+            val entries = collectFiles(source)
+            for (file in entries) {
+                currentCoroutineContext().ensureActive()
+                val relPath = file.relativeTo(baseParent).path.replace('\\', '/')
+                if (!filter(relPath)) continue
+                val entry = ZipEntry(relPath).apply { time = file.lastModified() }
+                zos.putNextEntry(entry)
+                FileInputStream(file).use { input ->
+                    bytes += input.copyTo(zos, bufferSize = 32 * 1024)
+                }
+                zos.closeEntry()
+                files++
+            }
+        }
+        return files to bytes
+    }
+
+    private suspend fun writeTarGzArchive(
+        source: File,
+        outputStream: OutputStream,
+        includeRootFolderName: Boolean = true,
+        filter: (String) -> Boolean,
+    ): Pair<Int, Long> {
+        var files = 0
+        var bytes = 0L
+        val baseDir = if (includeRootFolderName) (source.parentFile ?: source) else source
+        GzipCompressorOutputStream(BufferedOutputStream(outputStream)).use { gzos ->
+            TarArchiveOutputStream(gzos).apply {
+                setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
+                setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX)
+            }.use { tos ->
+                val entries = collectFiles(source)
+                for (file in entries) {
+                    currentCoroutineContext().ensureActive()
+                    val relPath = file.relativeTo(baseDir).path.replace('\\', '/')
+                    if (relPath.isEmpty() || !filter(relPath)) continue
+                    val tarEntry = TarArchiveEntry(file, relPath)
+                    tos.putArchiveEntry(tarEntry)
+                    FileInputStream(file).use { input ->
+                        bytes += input.copyTo(tos, bufferSize = 32 * 1024)
+                    }
+                    tos.closeArchiveEntry()
+                    files++
+                }
+                tos.finish()
+            }
+        }
+        return files to bytes
+    }
+
+    private fun collectFiles(root: File): List<File> {
+        if (root.isFile) return listOf(root)
+        if (!root.isDirectory) return emptyList()
+        val result = mutableListOf<File>()
+        root.walkTopDown().forEach { f ->
+            if (f.isFile) result.add(f)
+        }
+        return result
+    }
+
+    private fun copyDirectoryContents(fromDir: File, toDir: File) {
+        fromDir.walkTopDown().forEach { src ->
+            val rel = src.relativeTo(fromDir).path
+            if (rel.isEmpty()) return@forEach
+            val dest = resolveSafeArchiveEntry(toDir, rel)
+            if (src.isDirectory) {
+                dest.mkdirs()
+            } else if (src.isFile) {
+                dest.parentFile?.mkdirs()
+                FileInputStream(src).use { input ->
+                    FileOutputStream(dest).use { output -> input.copyTo(output, 32 * 1024) }
+                }
+            }
+        }
+    }
+
+    private fun isLikelyCredentialPath(relativePath: String): Boolean {
+        val lower = relativePath.lowercase()
+        val fileName = lower.substringAfterLast('/')
+        return fileName == "auth.json" ||
+            fileName == "credentials.json" ||
+            fileName == "oauth.json" ||
+            fileName.startsWith(".env") ||
+            fileName.contains("secret") ||
+            fileName.contains("token") ||
+            fileName.contains("api_key") ||
+            fileName.contains("apikey") ||
+            fileName.endsWith(".key") ||
+            fileName.endsWith(".pem")
+    }
+
+    private fun resolveSafeChild(parent: File, childName: String): File {
+        require(childName.isNotBlank() && !childName.contains('/') && !childName.contains('\\') && childName != "." && childName != "..") {
+            "Unsafe entry name: $childName"
+        }
+        val parentCanon = parent.canonicalFile
+        val child = File(parentCanon, childName).canonicalFile
+        if (child.parentFile != parentCanon) {
+            throw IOException("Path traversal blocked: $childName")
+        }
+        return child
+    }
+
+    private fun resolveSafeArchiveEntry(destDir: File, entryName: String): File {
+        val cleaned = entryName.replace('\\', '/').trimStart('/')
+        val destCanon = destDir.canonicalFile
+        val candidate = File(destCanon, cleaned).canonicalFile
+        val destPrefix = destCanon.path.trimEnd(File.separatorChar) + File.separatorChar
+        if (candidate != destCanon && !candidate.path.startsWith(destPrefix)) {
+            throw IOException("Blocked unsafe archive entry (zip-slip): $entryName")
+        }
+        return candidate
+    }
+
+    private fun directorySizeBytes(dir: File): Long {
+        var total = 0L
+        dir.walkTopDown().forEach { f ->
+            if (f.isFile) total += f.length()
+        }
+        return total
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) return c.getString(idx)
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')
+    }
+
+    private fun sanitizeName(raw: String): String {
+        return raw.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifEmpty { "unnamed" }
+    }
+
+    private fun uniqueFile(dir: File, name: String): File {
+        var candidate = File(dir, name)
+        if (!candidate.exists()) return candidate
+        val dot = name.lastIndexOf('.')
+        val base = if (dot > 0) name.substring(0, dot) else name
+        val ext = if (dot > 0) name.substring(dot) else ""
+        var i = 1
+        while (candidate.exists()) {
+            candidate = File(dir, "${base}_$i$ext")
+            i++
+        }
+        return candidate
+    }
+
+    private fun uniqueDirectory(dir: File, name: String): File {
+        var candidate = File(dir, name)
+        if (!candidate.exists()) return candidate
+        var i = 1
+        while (candidate.exists()) {
+            candidate = File(dir, "${name}_$i")
+            i++
+        }
+        return candidate
+    }
+}

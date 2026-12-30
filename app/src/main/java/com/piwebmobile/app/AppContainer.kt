@@ -1,0 +1,88 @@
+package com.piwebmobile.app
+
+import android.content.Context
+import com.piwebmobile.browser.GeckoRuntimeHolder
+import com.piwebmobile.browser.WebDownloadManager
+import com.piwebmobile.browser.WebPromptController
+import com.piwebmobile.browser.WebTabManager
+import com.piwebmobile.data.PreferencesStore
+import com.piwebmobile.engine.AuthSecretManager
+import com.piwebmobile.engine.EngineLogStore
+import com.piwebmobile.engine.KeepAliveHelper
+import com.piwebmobile.engine.PdnProotRuntime
+import com.piwebmobile.engine.RootfsManager
+import com.piwebmobile.storage.WorkspaceTransferManager
+import com.piwebmobile.terminal.TerminalSessionManager
+import java.io.File
+
+class AppContainer(context: Context) {
+    val appContext: Context = context.applicationContext
+
+    val rootfsBaseDir: File = File(appContext.filesDir, "linux")
+    val rootfsDir: File = File(rootfsBaseDir, PdnProotRuntime.ROOTFS_INSTANCE_NAME)
+    val workspaceDir: File = File(appContext.filesDir, "workspace")
+    val piAgentDir: File = File(appContext.filesDir, "pi-agent")
+    val pdnCacheDir: File = File(appContext.cacheDir, "pdn")
+
+    val preferencesStore: PreferencesStore = PreferencesStore(appContext)
+    val authSecretManager: AuthSecretManager = AuthSecretManager(appContext)
+    val logStore: EngineLogStore = EngineLogStore(authSecretManager)
+
+    val prootRuntime: PdnProotRuntime = PdnProotRuntime(
+        context = appContext,
+        rootfsBaseDir = rootfsBaseDir,
+        workspaceDir = workspaceDir,
+        piAgentDir = piAgentDir,
+        cacheDir = pdnCacheDir,
+    )
+
+    val rootfsManager: RootfsManager = RootfsManager(
+        context = appContext,
+        runtime = prootRuntime,
+        preferencesStore = preferencesStore,
+        logStore = logStore,
+    )
+
+    val geckoRuntimeHolder: GeckoRuntimeHolder = GeckoRuntimeHolder(
+        context = appContext,
+        authSecretManager = authSecretManager,
+        logStore = logStore,
+    )
+
+    val webDownloadManager: WebDownloadManager = WebDownloadManager(
+        context = appContext,
+        authSecretManager = authSecretManager,
+        logStore = logStore,
+    )
+
+    val webPromptController: WebPromptController = WebPromptController(
+        authSecretManager = authSecretManager,
+    )
+
+    val webTabManager: WebTabManager = WebTabManager(
+        runtimeHolder = geckoRuntimeHolder,
+        preferencesStore = preferencesStore,
+        downloadManager = webDownloadManager,
+        promptController = webPromptController,
+        logStore = logStore,
+    )
+
+    val terminalSessionManager: TerminalSessionManager = TerminalSessionManager(
+        context = appContext,
+        prootRuntime = prootRuntime,
+        preferencesStore = preferencesStore,
+        logStore = logStore,
+    )
+
+    val workspaceTransferManager: WorkspaceTransferManager = WorkspaceTransferManager(
+        context = appContext,
+        workspaceDir = workspaceDir,
+        piAgentDir = piAgentDir,
+        logStore = logStore,
+    )
+
+    val keepAliveHelper: KeepAliveHelper = KeepAliveHelper(
+        context = appContext,
+        logStore = logStore,
+    )
+}

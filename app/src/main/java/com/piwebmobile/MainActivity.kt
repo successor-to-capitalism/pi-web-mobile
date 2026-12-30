@@ -1,0 +1,85 @@
+package com.piwebmobile
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import com.piwebmobile.app.PiWebMobileApp
+import com.piwebmobile.engine.EngineService
+import com.piwebmobile.ui.wizard.BootWizardScreen
+import com.piwebmobile.ui.workspace.WorkspaceScreen
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { /* Service runs regardless; notification visibility is optional on API 33+ */ }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        requestNotificationPermissionIfNeeded()
+
+        val container = (application as PiWebMobileApp).container
+        val rootfsReadyOnBoot = container.rootfsManager.isInstalled()
+        if (rootfsReadyOnBoot) {
+            // Pre-initialize GeckoRuntime on Main thread while EngineService wakes up
+            container.geckoRuntimeHolder.getOrCreateRuntime()
+            EngineService.start(this)
+        }
+
+        // Silent persistent-root risk check on startup if user previously used Path B one-time su
+        // (Path A users never invoke `su` at startup to avoid unexpected Root prompts).
+        lifecycleScope.launch {
+            val settings = container.preferencesStore.currentSettings()
+            if (settings.hasEverUsedOneTimeSu) {
+                container.keepAliveHelper.auditPersistentRootGrant()
+            }
+        }
+
+        setContent {
+            MaterialTheme {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    var inWorkspace by rememberSaveable { mutableStateOf(rootfsReadyOnBoot) }
+                    if (inWorkspace) {
+                        WorkspaceScreen(container = container)
+                    } else {
+                        BootWizardScreen(
+                            container = container,
+                            onReadyContinue = {
+                                container.geckoRuntimeHolder.getOrCreateRuntime()
+                                inWorkspace = true
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+}

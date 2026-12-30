@@ -1,0 +1,36 @@
+package com.piwebmobile.engine
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+enum class EnginePhase {
+    STOPPED,
+    STARTING,
+    RUNNING,
+    RECOVERING,
+    ERROR,
+}
+
+data class EngineStatus(
+    val phase: EnginePhase = EnginePhase.STOPPED,
+    val pid: Int? = null,
+    val memoryMb: Int? = null,
+    val restartCount: Int = 0,
+    val lastAuthProbeOk: Boolean = false,
+    val unauthenticatedRejectedOk: Boolean? = null,
+    val detail: String = "Stopped",
+)
+
+object EngineStateHolder {
+    private val _status = MutableStateFlow(EngineStatus())
+    val status: StateFlow<EngineStatus> = _status.asStateFlow()
+
+    fun update(transform: (EngineStatus) -> EngineStatus) {
+        _status.value = transform(_status.value)
+    }
+
+    fun set(newStatus: EngineStatus) {
+        _status.value = newStatus
+    }
+}

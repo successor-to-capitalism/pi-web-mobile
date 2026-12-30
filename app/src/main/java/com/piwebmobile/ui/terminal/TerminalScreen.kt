@@ -63,6 +63,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.piwebmobile.app.AppContainer
 import com.piwebmobile.terminal.TerminalTabKind
 import com.termux.terminal.KeyHandler
@@ -138,6 +140,19 @@ fun TerminalScreen(
             }
             imm.restartInput(targetView)
             imm.showSoftInput(targetView, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    fun toggleSoftKeyboard(view: TerminalView? = terminalViewRef) {
+        val targetView = view ?: return
+        if (manager.isActiveTabReadOnly()) return
+        val imeVisible = ViewCompat.getRootWindowInsets(targetView)
+            ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        if (imeVisible) {
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(targetView.windowToken, 0)
+        } else {
+            showSoftKeyboard(targetView)
         }
     }
 
@@ -233,11 +248,11 @@ fun TerminalScreen(
                         Icon(Icons.Default.DeleteSweep, contentDescription = "清屏")
                     }
                     IconButton(
-                        onClick = { showSoftKeyboard() },
+                        onClick = { toggleSoftKeyboard() },
                         enabled = !isReadOnly,
                         modifier = Modifier.size(36.dp),
                     ) {
-                        Icon(Icons.Default.Keyboard, contentDescription = "弹出软键盘")
+                        Icon(Icons.Default.Keyboard, contentDescription = "显示/隐藏软键盘")
                     }
                 }
             }
@@ -311,9 +326,11 @@ fun TerminalScreen(
                             override fun onEmulatorSet() {
                                 val view = terminalViewRef
                                 manager.onEmulatorReady(view?.currentSession)
+                                // Note: Termux TerminalView calls onEmulatorSet() on EVERY onSizeChanged()
+                                // resize (including when the soft keyboard closes and imePadding shrinks),
+                                // so never call showSoftKeyboard() here or closing the keyboard re-opens it.
                                 if (!tabReadOnly && view != null) {
                                     view.setTerminalCursorBlinkerState(true, true)
-                                    showSoftKeyboard(view)
                                 }
                             }
 

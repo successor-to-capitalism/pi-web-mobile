@@ -8,9 +8,11 @@ plugins {
 
 android {
     namespace = "com.piwebmobile"
-    // compileSdk 37 is required by AndroidX Core 1.19+ / Compose BOM 2026.12.00;
+    // compileSdk 37.2 is required by geckoview-arm64-v8a:162 (minCompileMinorSdk=2)
+    // and Compose UI 1.13.1 (minCompileMinorSdk=1);
     // minSdk 28 and targetSdk 35 strictly follow the v2.0 blueprint constraints.
     compileSdk = 37
+    compileSdkMinor = 2
 
     defaultConfig {
         applicationId = "com.piwebmobile"
@@ -23,23 +25,24 @@ android {
             abiFilters += "arm64-v8a"
         }
 
+        val manifestUrlProp = providers.gradleProperty("PI_MOBILE_MANIFEST_URL").orElse("")
         buildConfigField("String", "PI_WEB_HOST", "\"127.0.0.1\"")
         buildConfigField("int", "PI_WEB_PORT", "30141")
         buildConfigField(
             "String",
             "DEFAULT_ROOTFS_MANIFEST_URL",
-            "\"${(project.findProperty("PI_MOBILE_MANIFEST_URL") as String?) ?: ""}\""
+            "\"${manifestUrlProp.get()}\""
         )
     }
 
     signingConfigs {
         create("release") {
-            val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+            val keystorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
             if (!keystorePath.isNullOrBlank()) {
                 storeFile = file(keystorePath)
-                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
-                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+                storePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
+                keyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").orNull
+                keyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD").orNull
             }
         }
     }
@@ -56,7 +59,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+            val keystorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
             if (!keystorePath.isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("release")
             }

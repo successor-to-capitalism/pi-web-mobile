@@ -30,7 +30,7 @@ jobs:
           gradle-version: "9.9.4"
 
       - name: Build Debug APK
-        run: gradle :app:assembleDebug --stacktrace
+        run: gradle :app:assembleDebug --console=plain --stacktrace
 
       - name: Decode Release Keystore (if configured)
         id: keystore
@@ -53,7 +53,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle :app:assembleRelease --stacktrace
+        run: gradle :app:assembleRelease --console=plain --stacktrace
 
       - name: Verify APK ARM64 & extractNativeLibs=true
         shell: bash

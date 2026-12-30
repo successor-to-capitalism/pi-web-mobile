@@ -40,6 +40,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -79,6 +80,7 @@ fun TerminalScreen(
     val isRootfsInstalled = remember(snapshot.tabs.size) { container.rootfsManager.isInstalled() }
 
     var terminalViewRef by remember { mutableStateOf<TerminalView?>(null) }
+    var appliedTextSizePx by remember { mutableIntStateOf(-1) }
 
     LaunchedEffect(Unit) {
         manager.ensureInitialized()
@@ -129,7 +131,9 @@ fun TerminalScreen(
                 if (scale < 0.9f || scale > 1.1f) {
                     val delta = if (scale > 1.0f) 1 else -1
                     val newSp = manager.adjustFontSize(delta)
-                    terminalViewRef?.setTextSize(spToPx(newSp))
+                    val newPx = spToPx(newSp)
+                    terminalViewRef?.setTextSize(newPx)
+                    appliedTextSizePx = newPx
                     return 1.0f
                 }
                 return scale
@@ -297,7 +301,9 @@ fun TerminalScreen(
                         isFocusableInTouchMode = true
                         setTerminalViewClient(viewClient)
                         // CRITICAL: setTextSize initializes mRenderer before attachSession/updateSize
-                        setTextSize(spToPx(snapshot.fontSizeSp))
+                        val initialPx = spToPx(snapshot.fontSizeSp)
+                        setTextSize(initialPx)
+                        appliedTextSizePx = initialPx
                         setTypeface(Typeface.MONOSPACE)
                         terminalViewRef = this
                         activeSession?.let { attachSession(it) }
@@ -306,8 +312,9 @@ fun TerminalScreen(
                 update = { view ->
                     terminalViewRef = view
                     val desiredPx = spToPx(snapshot.fontSizeSp)
-                    if (view.mRenderer == null || view.mRenderer.mTextSize != desiredPx) {
+                    if (view.mRenderer == null || appliedTextSizePx != desiredPx) {
                         view.setTextSize(desiredPx)
+                        appliedTextSizePx = desiredPx
                     }
                     val target = activeSession
                     if (target != null && view.currentSession !== target) {

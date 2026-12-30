@@ -106,6 +106,7 @@ fun TerminalScreen(
             }
         }
         onDispose {
+            terminalViewRef?.setTerminalCursorBlinkerState(false, false)
             manager.setScreenUpdateCallback(null)
             terminalViewRef = null
         }
@@ -132,6 +133,7 @@ fun TerminalScreen(
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
         targetView.post {
             if (!targetView.hasFocus()) {
+                targetView.requestFocusFromTouch()
                 targetView.requestFocus()
             }
             imm.restartInput(targetView)
@@ -310,6 +312,7 @@ fun TerminalScreen(
                                 val view = terminalViewRef
                                 manager.onEmulatorReady(view?.currentSession)
                                 if (!tabReadOnly && view != null) {
+                                    view.setTerminalCursorBlinkerState(true, true)
                                     showSoftKeyboard(view)
                                 }
                             }
@@ -341,6 +344,7 @@ fun TerminalScreen(
                                 setTextSize(initialPx)
                                 appliedTextSizePx = initialPx
                                 setTypeface(Typeface.MONOSPACE)
+                                setTerminalCursorBlinkerRate(500)
                                 terminalViewRef = this
                                 sessionForTab?.let { attachSession(it) }
                                 if (!tabReadOnly) {

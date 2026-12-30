@@ -242,51 +242,68 @@ class TerminalSessionManager(
 
     /**
      * Creates a new independent Debian Bookworm Bash shell in `/workspace`.
+     *
+     * IMPORTANT: `TerminalSession` constructs `new Handler()` internally (no Looper arg),
+     * so `TerminalSession(...)` MUST be instantiated on the Main thread; creating it on
+     * `Dispatchers.IO` binds `mMainThreadHandler` to a non-looping worker Looper or throws,
+     * leaving the terminal screen completely black and unresponsive.
      */
     fun createBashSession() {
         scope.launch {
-            val extraEnv = runCatching {
-                preferencesStore.currentSettings().proxy.toEnvironmentMap()
-            }.getOrDefault(emptyMap())
-
-            val sessionResult = runCatching {
+            val launchPrep = runCatching {
+                val extraEnv = runCatching {
+                    preferencesStore.currentSettings().proxy.toEnvironmentMap()
+                }.getOrDefault(emptyMap())
                 val builder = prootRuntime.buildInteractiveShellProcess(extraEnv = extraEnv)
                 val cmdList = builder.command()
                 val shellPath = cmdList.first()
                 val args = cmdList.toTypedArray()
                 val env = builder.environment().entries.map { "${it.key}=${it.value}" }.toTypedArray()
                 val cwd = (builder.directory() ?: appContext.filesDir).absolutePath
-                TerminalSession(
-                    shellPath,
-                    cwd,
-                    args,
-                    env,
-                    TerminalEmulator.DEFAULT_TERMINAL_TRANSCRIPT_ROWS,
-                    sessionClient,
-                )
+                Quad(shellPath, cwd, args, env)
             }
 
             mainHandler.post {
                 ensureInitialized()
-                sessionResult.onSuccess { session ->
-                    val index = bashCounter.incrementAndGet()
-                    val tab = ManagedTerminalTab(
-                        id = UUID.randomUUID().toString(),
-                        title = "Bash $index",
-                        kind = TerminalTabKind.BASH_SHELL,
-                        session = session,
-                        running = true,
-                    )
-                    tabs.add(tab)
-                    activeTabId = tab.id
-                    _activeSession.value = session
-                    emitSnapshot()
+                launchPrep.onSuccess { (shellPath, cwd, args, env) ->
+                    runCatching {
+                        TerminalSession(
+                            shellPath,
+                            cwd,
+                            args,
+                            env,
+                            TerminalEmulator.DEFAULT_TERMINAL_TRANSCRIPT_ROWS,
+                            sessionClient,
+                        )
+                    }.onSuccess { session ->
+                        val index = bashCounter.incrementAndGet()
+                        val tab = ManagedTerminalTab(
+                            id = UUID.randomUUID().toString(),
+                            title = "Bash $index",
+                            kind = TerminalTabKind.BASH_SHELL,
+                            session = session,
+                            running = true,
+                        )
+                        tabs.add(tab)
+                        activeTabId = tab.id
+                        _activeSession.value = session
+                        emitSnapshot()
+                    }.onFailure { err ->
+                        logStore.appendHostLog("Unable to start Bash session: ${err.message ?: err}")
+                    }
                 }.onFailure { err ->
-                    logStore.appendHostLog("Unable to start Bash session: ${err.message ?: err}")
+                    logStore.appendHostLog("Unable to prepare Bash process: ${err.message ?: err}")
                 }
             }
         }
     }
+
+    private data class Quad(
+        val shellPath: String,
+        val cwd: String,
+        val args: Array<String>,
+        val env: Array<String>,
+    )
 
     fun selectTab(tabId: String) {
         runOnMain {

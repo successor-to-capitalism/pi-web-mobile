@@ -10,7 +10,11 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -55,13 +60,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.piwebmobile.app.AppContainer
 import com.piwebmobile.data.InstalledRootfsMeta
 import com.piwebmobile.data.ProxySettings
+import com.piwebmobile.data.ScreenOrientationMode
 import com.piwebmobile.engine.EnginePhase
 import com.piwebmobile.engine.EngineService
 import com.piwebmobile.engine.EngineStateHolder
@@ -537,7 +546,76 @@ fun SettingsScreen(
             }
         }
 
-        // 4. Network Proxy Configuration
+        // 4. Screen Orientation & Desktop Web Mode
+        val currentOrientationMode = settings?.orientationMode ?: ScreenOrientationMode.FREE
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = piWebCardColors(),
+            border = piWebCardBorder(),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("屏幕方向与网页模式", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "横屏时网页自动切换为电脑版；可在此锁定方向或设为自由旋转。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PiWebPalette.TextMuted,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PiWebPalette.BgPanel)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val options = listOf(
+                        ScreenOrientationMode.LANDSCAPE to "始终横屏",
+                        ScreenOrientationMode.PORTRAIT to "始终竖屏",
+                        ScreenOrientationMode.FREE to "自由旋转",
+                    )
+                    options.forEach { (mode, label) ->
+                        val selected = currentOrientationMode == mode
+                        androidx.compose.material3.Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (selected) PiWebPalette.Bg else Color.Transparent,
+                            border = if (selected) {
+                                BorderStroke(1.dp, PiWebPalette.Accent.copy(alpha = 0.5f))
+                            } else {
+                                null
+                            },
+                            shadowElevation = 0.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    scope.launch {
+                                        container.preferencesStore.setOrientationMode(mode)
+                                    }
+                                },
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) PiWebPalette.Accent else PiWebPalette.TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Network Proxy Configuration
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = piWebCardColors(),

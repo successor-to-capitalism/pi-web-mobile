@@ -3,7 +3,7 @@
  * bottom/rail navigation bars.
  *
  * Layout & Interaction:
- * - Bottom-right unified dual-button bar (always treated as a single indivisible unit):
+ * - Flat, zero-shadow modern-white unified dual-button bar (always treated as a single indivisible unit):
  *   - Left button: compact tab switcher button expanding a pure tab list menu where each tab
  *     shows a single line (custom name <= 10 chars, or live first 10 chars of user's latest sentence)
  *     plus rename and close controls.
@@ -11,9 +11,12 @@
  *     (Web / Terminal / Split[wide] / Settings / New Tab / Reload / Restart Engine / Hide 15s).
  * - Long-pressing the unified dual-button unit for 8 seconds (zero visual hint beforehand; at 8s
  *   the whole unit lights up with an accent border and vibrates once) unlocks vertical-only
- *   dragging (no rotation) within `[0, 1/3 screen height]`, persisted across restarts.
- * - Soft keyboard (IME) acts as the new bottom floor so the user-chosen distance is preserved
- *   above the keyboard.
+ *   dragging (no rotation) within `[0, 1/3]` of distributable screen height.
+ * - Persistence stores ONLY the normalized portrait ratio `p in [0, 1/3]` (`offset / netHeight`),
+ *   so rotating between portrait and landscape scales the offset proportionally and keeps the
+ *   above-button : below-button height ratio strictly constant.
+ * - Soft keyboard (IME) is treated as the new bottom floor so the current orientation's distance
+ *   is preserved above the keyboard.
  */
 package com.piwebmobile.ui.workspace
 
@@ -43,6 +46,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -102,12 +106,15 @@ import androidx.compose.ui.zIndex
 import com.piwebmobile.browser.MAX_TAB_LABEL_CHARS
 import com.piwebmobile.browser.WebTabUiState
 import com.piwebmobile.browser.trimTabLabel
+import com.piwebmobile.data.MAX_FLOATING_CONTROLS_RATIO
 import com.piwebmobile.ui.theme.PiWebPalette
 import kotlinx.coroutines.delay
 
 private const val HIDE_CONTROLS_DURATION_MS = 15_000L
 private const val DRAG_HOLD_TIMEOUT_MS = 8_000L
 private const val DRAG_HINT_TEXT = "长按8s可以拖动"
+private const val TRIGGER_HEIGHT_DP = 38f
+private const val BASE_BOTTOM_MARGIN_DP = 10f
 
 enum class FloatingPanel {
     NONE,
@@ -122,8 +129,8 @@ fun FloatingWorkspaceControlsOverlay(
     currentSection: WorkspaceSection,
     supportsSplitScreen: Boolean,
     extraBottomPadding: Dp = 0.dp,
-    savedOffsetDp: Float,
-    onPersistOffsetDp: (Float) -> Unit,
+    savedPortraitRatio: Float,
+    onPersistPortraitRatio: (Float) -> Unit,
     tabs: List<WebTabUiState>,
     activeTabId: String?,
     onSelectSection: (WorkspaceSection) -> Unit,
@@ -142,13 +149,17 @@ fun FloatingWorkspaceControlsOverlay(
     var hideTrigger by remember { mutableIntStateOf(0) }
     var controlsHidden by remember { mutableStateOf(false) }
 
-    var liveOffsetDp by remember { mutableFloatStateOf(savedOffsetDp.coerceAtLeast(0f)) }
+    // Always stores normalized portrait ratio p in [0, 1/3] so orientation changes preserve
+    // `spaceAbove / spaceBelow = (1 - p) / p`.
+    var liveRatio by remember {
+        mutableFloatStateOf(savedPortraitRatio.coerceIn(0f, MAX_FLOATING_CONTROLS_RATIO))
+    }
     var isDragging by remember { mutableStateOf(false) }
     var unifiedBarCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
-    LaunchedEffect(savedOffsetDp) {
+    LaunchedEffect(savedPortraitRatio) {
         if (!isDragging) {
-            liveOffsetDp = savedOffsetDp.coerceAtLeast(0f)
+            liveRatio = savedPortraitRatio.coerceIn(0f, MAX_FLOATING_CONTROLS_RATIO)
         }
     }
 
@@ -160,267 +171,281 @@ fun FloatingWorkspaceControlsOverlay(
         }
     }
 
-    BoxWithConstraints(
+    AnimatedVisibility(
+        visible = !controlsHidden,
+        enter = fadeIn(),
+        exit = fadeOut(),
         modifier = Modifier
             .fillMaxSize()
             .zIndex(50f),
     ) {
-        val maxDragOffsetDp = remember(maxHeight) {
-            (maxHeight.value / 3f).coerceAtLeast(120f)
-        }
-        val clampedUserOffsetDp = liveOffsetDp.coerceIn(0f, maxDragOffsetDp)
-        val effectiveExtraOffsetDp = maxOf(clampedUserOffsetDp, extraBottomPadding.value)
-        val animatedBottomPadding by animateDpAsState(
-            targetValue = 10.dp + effectiveExtraOffsetDp.dp,
-            label = "floatingControlsBottomOffset",
-        )
-        val appliedBottomPadding = if (isDragging) {
-            10.dp + clampedUserOffsetDp.dp
-        } else {
-            animatedBottomPadding
-        }
-        val menuMaxHeight = (maxHeight * 0.46f).coerceAtLeast(180.dp)
-
-        val latestClampedOffset by rememberUpdatedState(clampedUserOffsetDp)
-        val latestMaxDragOffset by rememberUpdatedState(maxDragOffsetDp)
-        val latestOnChangePanel by rememberUpdatedState(onChangePanel)
-        val latestOnPersistOffsetDp by rememberUpdatedState(onPersistOffsetDp)
-
-        AnimatedVisibility(
-            visible = !controlsHidden,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                // Click-outside scrim to collapse whichever floating panel is expanded
-                if (expandedPanel != FloatingPanel.NONE) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.06f))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { onChangePanel(FloatingPanel.NONE) },
-                            ),
-                    )
-                }
-
-                // Single unified column: menus stay anchored above the unified dual-button bar,
-                // and `imePadding()` treats the soft keyboard as the new bottom floor.
-                Column(
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Click-outside scrim covers entire screen cleanly
+            if (expandedPanel != FloatingPanel.NONE) {
+                Box(
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .navigationBarsPadding()
-                        .imePadding()
-                        .padding(end = 10.dp, bottom = appliedBottomPadding),
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.06f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onChangePanel(FloatingPanel.NONE) },
+                        ),
+                )
+            }
+
+            // Measure safe-area height WITHOUT IME so orientation scaling uses the orientation's full
+            // distributable height `S`, while `.imePadding()` below shifts the bottom floor to keyboard top.
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+            ) {
+                val distributableHeightDp = (maxHeight.value - TRIGGER_HEIGHT_DP - BASE_BOTTOM_MARGIN_DP)
+                    .coerceAtLeast(1f)
+                val clampedRatio = liveRatio.coerceIn(0f, MAX_FLOATING_CONTROLS_RATIO)
+                val scaledUserOffsetDp = clampedRatio * distributableHeightDp
+
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .imePadding(),
                 ) {
-                    // 1. Main Actions Panel ("小小一列")
-                    AnimatedVisibility(
-                        visible = expandedPanel == FloatingPanel.ACTIONS,
-                        enter = fadeIn() + scaleIn(
-                            initialScale = 0.92f,
-                            transformOrigin = TransformOrigin(1f, 1f),
-                        ),
-                        exit = fadeOut() + scaleOut(
-                            targetScale = 0.92f,
-                            transformOrigin = TransformOrigin(1f, 1f),
-                        ),
-                    ) {
-                        ActionsVerticalColumn(
-                            currentSection = currentSection,
-                            supportsSplitScreen = supportsSplitScreen,
-                            maxMenuHeight = menuMaxHeight,
-                            onSelectSection = { section ->
-                                onSelectSection(section)
-                                onChangePanel(FloatingPanel.NONE)
-                            },
-                            onNewTab = {
-                                onNewTab()
-                                onChangePanel(FloatingPanel.NONE)
-                            },
-                            onReload = {
-                                onReload()
-                                onChangePanel(FloatingPanel.NONE)
-                            },
-                            onRestartEngine = {
-                                onRestartEngine()
-                                onChangePanel(FloatingPanel.NONE)
-                            },
-                            onHideControls = {
-                                onChangePanel(FloatingPanel.NONE)
-                                hideTrigger++
-                            },
-                        )
-                    }
+                    val availableAboveImeDp = (maxHeight.value - TRIGGER_HEIGHT_DP - BASE_BOTTOM_MARGIN_DP)
+                        .coerceAtLeast(0f)
+                    val desiredExtraOffsetDp = maxOf(scaledUserOffsetDp, extraBottomPadding.value)
+                    val boundedExtraOffsetDp = desiredExtraOffsetDp.coerceAtMost(availableAboveImeDp)
 
-                    // 2. Pure Session Tabs Panel (only tabs: single-line user last sentence or custom name)
-                    AnimatedVisibility(
-                        visible = expandedPanel == FloatingPanel.TABS,
-                        enter = fadeIn() + scaleIn(
-                            initialScale = 0.94f,
-                            transformOrigin = TransformOrigin(0.85f, 1f),
-                        ),
-                        exit = fadeOut() + scaleOut(
-                            targetScale = 0.94f,
-                            transformOrigin = TransformOrigin(0.85f, 1f),
-                        ),
-                    ) {
-                        SessionTabsMenu(
-                            tabs = tabs,
-                            activeTabId = activeTabId,
-                            maxMenuHeight = menuMaxHeight,
-                            onSelectTab = { tabId ->
-                                onSelectTab(tabId)
-                                onChangePanel(FloatingPanel.NONE)
-                            },
-                            onRequestRename = { tab ->
-                                renamingTab = tab
-                            },
-                            onCloseTab = { tabId ->
-                                onCloseTab(tabId)
-                            },
-                        )
-                    }
+                    val animatedBottomPadding by animateDpAsState(
+                        targetValue = BASE_BOTTOM_MARGIN_DP.dp + boundedExtraOffsetDp.dp,
+                        label = "floatingControlsBottomOffset",
+                    )
+                    val dragBottomPadding = BASE_BOTTOM_MARGIN_DP.dp +
+                        scaledUserOffsetDp.coerceAtMost(availableAboveImeDp).dp
+                    val appliedBottomPadding = if (isDragging) dragBottomPadding else animatedBottomPadding
 
-                    // 3. Unified indivisible dual-button unit: [Tabs] + [Actions]
-                    //    - Never split on drag, highlight, or layout.
-                    //    - No visual cue before 8s; at 8s lights up outer border + vibrates once,
-                    //      then unlocks vertical-only drag within `[0, maxDragOffsetDp]`.
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = Color.Transparent,
-                        border = if (isDragging) {
-                            BorderStroke(2.dp, PiWebPalette.Accent)
-                        } else {
-                            null
-                        },
-                        shadowElevation = if (isDragging) 6.dp else 0.dp,
+                    val menuMaxHeight = (maxHeight - appliedBottomPadding - TRIGGER_HEIGHT_DP.dp - 12.dp)
+                        .coerceAtLeast(120.dp)
+
+                    val latestRatio by rememberUpdatedState(clampedRatio)
+                    val latestDistributableHeightDp by rememberUpdatedState(distributableHeightDp)
+                    val latestOnChangePanel by rememberUpdatedState(onChangePanel)
+                    val latestOnPersistPortraitRatio by rememberUpdatedState(onPersistPortraitRatio)
+
+                    Column(
                         modifier = Modifier
-                            .onGloballyPositioned { unifiedBarCoords = it }
-                            .pointerInput(density, viewConfiguration) {
-                                awaitEachGesture {
-                                    val down = awaitFirstDown(
-                                        requireUnconsumed = false,
-                                        pass = PointerEventPass.Initial,
-                                    )
-                                    val touchSlop = viewConfiguration.touchSlop
-                                    val startLocalPos = down.position
-                                    var holdSucceeded = false
-
-                                    val prematureResult = withTimeoutOrNull(DRAG_HOLD_TIMEOUT_MS) {
-                                        while (true) {
-                                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                                            val tracked = event.changes.firstOrNull { it.id == down.id }
-                                                ?: event.changes.firstOrNull()
-                                            if (tracked == null || !tracked.pressed) {
-                                                return@withTimeoutOrNull true
-                                            }
-                                            if ((tracked.position - startLocalPos).getDistance() > touchSlop) {
-                                                return@withTimeoutOrNull true
-                                            }
-                                        }
-                                    }
-                                    if (prematureResult == null) {
-                                        holdSucceeded = true
-                                    }
-                                    if (!holdSucceeded) {
-                                        return@awaitEachGesture
-                                    }
-
-                                    // 8s reached without release or drag slop: activate unified drag mode
-                                    isDragging = true
-                                    latestOnChangePanel(FloatingPanel.NONE)
-                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-
-                                    var currentOffsetPx = with(density) {
-                                        latestClampedOffset.dp.toPx()
-                                    }
-                                    val maxOffsetPx = with(density) {
-                                        latestMaxDragOffset.dp.toPx()
-                                    }
-                                    var lastRootY = unifiedBarCoords
-                                        ?.takeIf { it.isAttached }
-                                        ?.localToRoot(startLocalPos)
-                                        ?.y
-                                        ?: startLocalPos.y
-
-                                    try {
-                                        while (true) {
-                                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                                            event.changes.forEach { it.consume() }
-                                            val tracked = event.changes.firstOrNull { it.id == down.id }
-                                                ?: event.changes.firstOrNull()
-                                            if (tracked == null || !tracked.pressed) {
-                                                break
-                                            }
-                                            val currentRootY = unifiedBarCoords
-                                                ?.takeIf { it.isAttached }
-                                                ?.localToRoot(tracked.position)
-                                                ?.y
-                                                ?: tracked.position.y
-                                            val deltaY = currentRootY - lastRootY
-                                            lastRootY = currentRootY
-
-                                            // Moving finger UP (deltaY < 0) increases bottom padding
-                                            currentOffsetPx = (currentOffsetPx - deltaY)
-                                                .coerceIn(0f, maxOffsetPx)
-                                            liveOffsetDp = with(density) { currentOffsetPx.toDp().value }
-                                        }
-                                    } finally {
-                                        val finalDp = with(density) { currentOffsetPx.toDp().value }
-                                            .coerceIn(0f, latestMaxDragOffset)
-                                        liveOffsetDp = finalDp
-                                        isDragging = false
-                                        latestOnPersistOffsetDp(finalDp)
-                                    }
-                                }
-                            },
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 10.dp, bottom = appliedBottomPadding),
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(if (isDragging) 3.dp else 0.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        // 1. Main Actions Panel ("小小一列")
+                        AnimatedVisibility(
+                            visible = expandedPanel == FloatingPanel.ACTIONS,
+                            enter = fadeIn() + scaleIn(
+                                initialScale = 0.92f,
+                                transformOrigin = TransformOrigin(1f, 1f),
+                            ),
+                            exit = fadeOut() + scaleOut(
+                                targetScale = 0.92f,
+                                transformOrigin = TransformOrigin(1f, 1f),
+                            ),
                         ) {
-                            val tabsOpen = expandedPanel == FloatingPanel.TABS
-                            FloatingPillTrigger(
-                                active = tabsOpen,
-                                onClick = {
-                                    onChangePanel(if (tabsOpen) FloatingPanel.NONE else FloatingPanel.TABS)
+                            ActionsVerticalColumn(
+                                currentSection = currentSection,
+                                supportsSplitScreen = supportsSplitScreen,
+                                maxMenuHeight = menuMaxHeight,
+                                onSelectSection = { section ->
+                                    onSelectSection(section)
+                                    onChangePanel(FloatingPanel.NONE)
                                 },
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Layers,
-                                    contentDescription = "切换标签页",
-                                    modifier = Modifier.size(16.dp),
-                                    tint = if (tabsOpen) PiWebPalette.Accent else PiWebPalette.Text,
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = tabs.size.coerceAtLeast(1).toString(),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (tabsOpen) PiWebPalette.Accent else PiWebPalette.Text,
-                                    maxLines = 1,
-                                )
-                            }
+                                onNewTab = {
+                                    onNewTab()
+                                    onChangePanel(FloatingPanel.NONE)
+                                },
+                                onReload = {
+                                    onReload()
+                                    onChangePanel(FloatingPanel.NONE)
+                                },
+                                onRestartEngine = {
+                                    onRestartEngine()
+                                    onChangePanel(FloatingPanel.NONE)
+                                },
+                                onHideControls = {
+                                    onChangePanel(FloatingPanel.NONE)
+                                    hideTrigger++
+                                },
+                            )
+                        }
 
-                            val actionsOpen = expandedPanel == FloatingPanel.ACTIONS
-                            FloatingSquareTrigger(
-                                active = actionsOpen,
-                                onClick = {
-                                    onChangePanel(if (actionsOpen) FloatingPanel.NONE else FloatingPanel.ACTIONS)
+                        // 2. Pure Session Tabs Panel (only tabs: single-line user last sentence or custom name)
+                        AnimatedVisibility(
+                            visible = expandedPanel == FloatingPanel.TABS,
+                            enter = fadeIn() + scaleIn(
+                                initialScale = 0.94f,
+                                transformOrigin = TransformOrigin(0.85f, 1f),
+                            ),
+                            exit = fadeOut() + scaleOut(
+                                targetScale = 0.94f,
+                                transformOrigin = TransformOrigin(0.85f, 1f),
+                            ),
+                        ) {
+                            SessionTabsMenu(
+                                tabs = tabs,
+                                activeTabId = activeTabId,
+                                maxMenuHeight = menuMaxHeight,
+                                onSelectTab = { tabId ->
+                                    onSelectTab(tabId)
+                                    onChangePanel(FloatingPanel.NONE)
                                 },
+                                onRequestRename = { tab ->
+                                    renamingTab = tab
+                                },
+                                onCloseTab = { tabId ->
+                                    onCloseTab(tabId)
+                                },
+                            )
+                        }
+
+                        // 3. Unified indivisible flat dual-button unit: [Tabs] + [Actions]
+                        //    - Zero shadow; never split on drag, highlight, or layout.
+                        //    - No visual cue before 8s; at 8s lights up outer border + vibrates once,
+                        //      then unlocks vertical-only drag within `[0, 1/3]` distributable ratio.
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = Color.Transparent,
+                            border = if (isDragging) {
+                                BorderStroke(2.dp, PiWebPalette.Accent)
+                            } else {
+                                null
+                            },
+                            shadowElevation = 0.dp,
+                            modifier = Modifier
+                                .onGloballyPositioned { unifiedBarCoords = it }
+                                .pointerInput(density, viewConfiguration) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(
+                                            requireUnconsumed = false,
+                                            pass = PointerEventPass.Initial,
+                                        )
+                                        val touchSlop = viewConfiguration.touchSlop
+                                        val startLocalPos = down.position
+                                        var holdSucceeded = false
+
+                                        val prematureResult = withTimeoutOrNull(DRAG_HOLD_TIMEOUT_MS) {
+                                            while (true) {
+                                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                val tracked = event.changes.firstOrNull { it.id == down.id }
+                                                    ?: event.changes.firstOrNull()
+                                                if (tracked == null || !tracked.pressed) {
+                                                    return@withTimeoutOrNull true
+                                                }
+                                                if ((tracked.position - startLocalPos).getDistance() > touchSlop) {
+                                                    return@withTimeoutOrNull true
+                                                }
+                                            }
+                                        }
+                                        if (prematureResult == null) {
+                                            holdSucceeded = true
+                                        }
+                                        if (!holdSucceeded) {
+                                            return@awaitEachGesture
+                                        }
+
+                                        // 8s reached without release or drag slop: activate unified drag mode
+                                        isDragging = true
+                                        latestOnChangePanel(FloatingPanel.NONE)
+                                        hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+
+                                        val distributablePx = with(density) {
+                                            latestDistributableHeightDp.dp.toPx()
+                                        }.coerceAtLeast(1f)
+                                        val maxOffsetPx = distributablePx * MAX_FLOATING_CONTROLS_RATIO
+                                        var currentOffsetPx = (latestRatio * distributablePx)
+                                            .coerceIn(0f, maxOffsetPx)
+
+                                        var lastRootY = unifiedBarCoords
+                                            ?.takeIf { it.isAttached }
+                                            ?.localToRoot(startLocalPos)
+                                            ?.y
+                                            ?: startLocalPos.y
+
+                                        try {
+                                            while (true) {
+                                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                event.changes.forEach { it.consume() }
+                                                val tracked = event.changes.firstOrNull { it.id == down.id }
+                                                    ?: event.changes.firstOrNull()
+                                                if (tracked == null || !tracked.pressed) {
+                                                    break
+                                                }
+                                                val currentRootY = unifiedBarCoords
+                                                    ?.takeIf { it.isAttached }
+                                                    ?.localToRoot(tracked.position)
+                                                    ?.y
+                                                    ?: tracked.position.y
+                                                val deltaY = currentRootY - lastRootY
+                                                lastRootY = currentRootY
+
+                                                // Moving finger UP (deltaY < 0) increases offset ratio
+                                                currentOffsetPx = (currentOffsetPx - deltaY)
+                                                    .coerceIn(0f, maxOffsetPx)
+                                                liveRatio = (currentOffsetPx / distributablePx)
+                                                    .coerceIn(0f, MAX_FLOATING_CONTROLS_RATIO)
+                                            }
+                                        } finally {
+                                            val finalRatio = (currentOffsetPx / distributablePx)
+                                                .coerceIn(0f, MAX_FLOATING_CONTROLS_RATIO)
+                                            liveRatio = finalRatio
+                                            isDragging = false
+                                            latestOnPersistPortraitRatio(finalRatio)
+                                        }
+                                    }
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(if (isDragging) 3.dp else 0.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(
-                                    imageVector = if (actionsOpen) Icons.Default.Close else Icons.Default.GridView,
-                                    contentDescription = "功能菜单",
-                                    modifier = Modifier.size(18.dp),
-                                    tint = if (actionsOpen) PiWebPalette.Accent else PiWebPalette.Text,
-                                )
+                                val tabsOpen = expandedPanel == FloatingPanel.TABS
+                                FloatingPillTrigger(
+                                    active = tabsOpen,
+                                    onClick = {
+                                        onChangePanel(if (tabsOpen) FloatingPanel.NONE else FloatingPanel.TABS)
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Layers,
+                                        contentDescription = "切换标签页",
+                                        modifier = Modifier.size(16.dp),
+                                        tint = if (tabsOpen) PiWebPalette.Accent else PiWebPalette.Text,
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = tabs.size.coerceAtLeast(1).toString(),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (tabsOpen) PiWebPalette.Accent else PiWebPalette.Text,
+                                        maxLines = 1,
+                                    )
+                                }
+
+                                val actionsOpen = expandedPanel == FloatingPanel.ACTIONS
+                                FloatingSquareTrigger(
+                                    active = actionsOpen,
+                                    onClick = {
+                                        onChangePanel(if (actionsOpen) FloatingPanel.NONE else FloatingPanel.ACTIONS)
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = if (actionsOpen) Icons.Default.Close else Icons.Default.GridView,
+                                        contentDescription = "功能菜单",
+                                        modifier = Modifier.size(18.dp),
+                                        tint = if (actionsOpen) PiWebPalette.Accent else PiWebPalette.Text,
+                                    )
+                                }
                             }
                         }
                     }
@@ -456,7 +481,7 @@ private fun FloatingPillTrigger(
             width = 1.dp,
             color = if (active) PiWebPalette.Accent.copy(alpha = 0.45f) else PiWebPalette.BorderStrong,
         ),
-        shadowElevation = 4.dp,
+        shadowElevation = 0.dp,
         modifier = Modifier.height(38.dp),
     ) {
         Row(
@@ -483,7 +508,7 @@ private fun FloatingSquareTrigger(
             width = 1.dp,
             color = if (active) PiWebPalette.Accent.copy(alpha = 0.45f) else PiWebPalette.BorderStrong,
         ),
-        shadowElevation = 4.dp,
+        shadowElevation = 0.dp,
         modifier = Modifier.size(38.dp),
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -507,7 +532,7 @@ private fun ActionsVerticalColumn(
         shape = RoundedCornerShape(14.dp),
         color = PiWebPalette.Bg,
         border = BorderStroke(1.dp, PiWebPalette.Border),
-        shadowElevation = 6.dp,
+        shadowElevation = 0.dp,
         modifier = Modifier
             .width(156.dp)
             .heightIn(max = maxMenuHeight),
@@ -629,7 +654,7 @@ private fun SessionTabsMenu(
         shape = RoundedCornerShape(14.dp),
         color = PiWebPalette.Bg,
         border = BorderStroke(1.dp, PiWebPalette.Border),
-        shadowElevation = 6.dp,
+        shadowElevation = 0.dp,
         modifier = Modifier
             .width(248.dp)
             .heightIn(max = maxMenuHeight),

@@ -53,6 +53,14 @@ data class InstalledRootfsMeta(
     val installedAtEpochMs: Long = 0L,
 )
 
+enum class ScreenOrientationMode {
+    LANDSCAPE,
+    PORTRAIT,
+    FREE,
+}
+
+const val MAX_FLOATING_CONTROLS_RATIO = 1f / 3f
+
 data class AppSettings(
     val manifestUrl: String = BuildConfig.DEFAULT_ROOTFS_MANIFEST_URL,
     val proxy: ProxySettings = ProxySettings(),
@@ -60,7 +68,8 @@ data class AppSettings(
     val autoStartOnBoot: Boolean = false,
     val hasEverUsedOneTimeSu: Boolean = false,
     val rootfsMeta: InstalledRootfsMeta = InstalledRootfsMeta(),
-    val floatingControlsOffsetDp: Float = 0f,
+    val floatingControlsPortraitRatio: Float = 0f,
+    val orientationMode: ScreenOrientationMode = ScreenOrientationMode.FREE,
 )
 
 class PreferencesStore(context: Context) {
@@ -81,7 +90,8 @@ class PreferencesStore(context: Context) {
         val ROOTFS_INSTALLED_AT = stringPreferencesKey("rootfs_installed_at")
         val SAVED_TABS_JSON = stringPreferencesKey("saved_tabs_json")
         val ACTIVE_TAB_ID = stringPreferencesKey("active_tab_id")
-        val FLOATING_CONTROLS_OFFSET_DP = floatPreferencesKey("floating_controls_offset_dp")
+        val FLOATING_CONTROLS_PORTRAIT_RATIO = floatPreferencesKey("floating_controls_portrait_ratio")
+        val SCREEN_ORIENTATION_MODE = stringPreferencesKey("screen_orientation_mode")
     }
 
     val settingsFlow: Flow<AppSettings> = dataStore.data.map { prefs ->
@@ -102,7 +112,11 @@ class PreferencesStore(context: Context) {
                 sha256 = prefs[Keys.ROOTFS_SHA256].orEmpty(),
                 installedAtEpochMs = prefs[Keys.ROOTFS_INSTALLED_AT]?.toLongOrNull() ?: 0L,
             ),
-            floatingControlsOffsetDp = (prefs[Keys.FLOATING_CONTROLS_OFFSET_DP] ?: 0f).coerceAtLeast(0f),
+            floatingControlsPortraitRatio = (prefs[Keys.FLOATING_CONTROLS_PORTRAIT_RATIO] ?: 0f)
+                .coerceIn(0f, MAX_FLOATING_CONTROLS_RATIO),
+            orientationMode = prefs[Keys.SCREEN_ORIENTATION_MODE]
+                ?.let { raw -> runCatching { ScreenOrientationMode.valueOf(raw) }.getOrNull() }
+                ?: ScreenOrientationMode.FREE,
         )
     }
 
@@ -158,9 +172,15 @@ class PreferencesStore(context: Context) {
         }
     }
 
-    suspend fun setFloatingControlsOffsetDp(offsetDp: Float) {
+    suspend fun setFloatingControlsPortraitRatio(ratio: Float) {
         dataStore.edit {
-            it[Keys.FLOATING_CONTROLS_OFFSET_DP] = offsetDp.coerceAtLeast(0f)
+            it[Keys.FLOATING_CONTROLS_PORTRAIT_RATIO] = ratio.coerceIn(0f, MAX_FLOATING_CONTROLS_RATIO)
+        }
+    }
+
+    suspend fun setOrientationMode(mode: ScreenOrientationMode) {
+        dataStore.edit {
+            it[Keys.SCREEN_ORIENTATION_MODE] = mode.name
         }
     }
 }

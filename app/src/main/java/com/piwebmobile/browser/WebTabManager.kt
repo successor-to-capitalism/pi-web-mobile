@@ -153,6 +153,7 @@ class WebTabManager(
     private var activeTabId: String? = null
     private var restored = false
     private var loadedAfterAuth = false
+    private var desktopModeEnabled = false
 
     private val _snapshot = MutableStateFlow(TabPoolSnapshot())
     val snapshot: StateFlow<TabPoolSnapshot> = _snapshot.asStateFlow()
@@ -359,6 +360,36 @@ class WebTabManager(
         }
     }
 
+    /**
+     * Switches all sessions between mobile mode (portrait) and desktop mode (landscape)
+     * by updating GeckoView `userAgentMode` & `viewportMode`. Reloads active open tabs
+     * only when the mode actually changes.
+     */
+    fun setDesktopMode(enabled: Boolean) {
+        runOnMain {
+            if (desktopModeEnabled == enabled) return@runOnMain
+            desktopModeEnabled = enabled
+            val uaMode = if (enabled) {
+                GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+            } else {
+                GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+            }
+            val vpMode = if (enabled) {
+                GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+            } else {
+                GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+            }
+            tabs.forEach { tab ->
+                val session = tab.session ?: return@forEach
+                session.settings.userAgentMode = uaMode
+                session.settings.viewportMode = vpMode
+                if (session.isOpen && !tab.isHibernated) {
+                    session.reload()
+                }
+            }
+        }
+    }
+
     fun goBackActiveTab(): Boolean {
         val tab = tabs.firstOrNull { it.id == activeTabId } ?: return false
         val session = tab.session ?: return false
@@ -451,6 +482,20 @@ class WebTabManager(
             .contextId(null)
             .allowJavascript(true)
             .suspendMediaWhenInactive(false)
+            .userAgentMode(
+                if (desktopModeEnabled) {
+                    GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                } else {
+                    GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+                },
+            )
+            .viewportMode(
+                if (desktopModeEnabled) {
+                    GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+                } else {
+                    GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+                },
+            )
             .build()
         return GeckoSession(settings)
     }

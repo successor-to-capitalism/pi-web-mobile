@@ -10,6 +10,7 @@
 package com.piwebmobile
 
 import android.Manifest
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
@@ -29,10 +30,13 @@ import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.piwebmobile.app.PiWebMobileApp
+import com.piwebmobile.data.ScreenOrientationMode
 import com.piwebmobile.engine.EngineService
 import com.piwebmobile.ui.theme.PiWebMobileTheme
 import com.piwebmobile.ui.wizard.BootWizardScreen
 import com.piwebmobile.ui.workspace.WorkspaceScreen
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -54,6 +58,20 @@ class MainActivity : ComponentActivity() {
             // Pre-initialize GeckoRuntime on Main thread while EngineService wakes up
             container.geckoRuntimeHolder.getOrCreateRuntime()
             EngineService.start(this)
+        }
+
+        // Apply persisted screen orientation lock mode immediately & react to setting changes
+        lifecycleScope.launch {
+            container.preferencesStore.settingsFlow
+                .map { it.orientationMode }
+                .distinctUntilChanged()
+                .collect { mode ->
+                    requestedOrientation = when (mode) {
+                        ScreenOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        ScreenOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                        ScreenOrientationMode.FREE -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
+                }
         }
 
         // Silent persistent-root risk check on startup if user previously used Path B one-time su

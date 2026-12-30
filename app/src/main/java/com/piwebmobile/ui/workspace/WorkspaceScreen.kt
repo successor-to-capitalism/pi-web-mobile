@@ -95,17 +95,18 @@ fun WorkspaceScreen(
     val rootAudit by container.keepAliveHelper.rootAudit.collectAsState()
     val recentLogs by container.logStore.recentLines.collectAsState()
     val appSettings by container.preferencesStore.settingsFlow.collectAsState(initial = null)
-    var persistedFloatingOffsetDp by remember { mutableStateOf<Float?>(null) }
+    var persistedPortraitRatio by remember { mutableStateOf<Float?>(null) }
 
-    LaunchedEffect(appSettings?.floatingControlsOffsetDp) {
-        val loaded = appSettings?.floatingControlsOffsetDp
-        if (loaded != null && persistedFloatingOffsetDp == null) {
-            persistedFloatingOffsetDp = loaded
+    LaunchedEffect(appSettings?.floatingControlsPortraitRatio) {
+        val loaded = appSettings?.floatingControlsPortraitRatio
+        if (loaded != null && persistedPortraitRatio == null) {
+            persistedPortraitRatio = loaded
         }
     }
 
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val supportsSplitScreen = configuration.screenWidthDp >= 680 ||
-        (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && configuration.screenWidthDp >= 580)
+        (isLandscape && configuration.screenWidthDp >= 580)
 
     var currentSection by rememberSaveable {
         mutableStateOf(if (supportsSplitScreen) WorkspaceSection.SPLIT else WorkspaceSection.WEB)
@@ -114,6 +115,11 @@ fun WorkspaceScreen(
     var openKeepAliveDirectly by rememberSaveable { mutableStateOf(false) }
     var splitRatio by rememberSaveable { mutableFloatStateOf(0.58f) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
+
+    // Automatically switch GeckoView webpage to Desktop mode in landscape, Mobile mode in portrait
+    LaunchedEffect(isLandscape) {
+        container.webTabManager.setDesktopMode(isLandscape)
+    }
 
     // Fall back from SPLIT when rotating back to narrow portrait screen
     LaunchedEffect(supportsSplitScreen) {
@@ -405,8 +411,9 @@ fun WorkspaceScreen(
             (currentSection == WorkspaceSection.TERMINAL || currentSection == WorkspaceSection.SPLIT) &&
                 terminalSnapshot.activeTab?.kind == TerminalTabKind.BASH_SHELL
         val floatingExtraBottomOffset = if (terminalExtraKeysVisible) 84.dp else 0.dp
-        val userFloatingOffsetDp = persistedFloatingOffsetDp
-        val snackbarBottomOffset = maxOf((userFloatingOffsetDp ?: 0f).dp, floatingExtraBottomOffset)
+        val userPortraitRatio = persistedPortraitRatio
+        val snackbarEstimatedOffsetDp = ((userPortraitRatio ?: 0f) * 600f).dp
+        val snackbarBottomOffset = maxOf(snackbarEstimatedOffsetDp, floatingExtraBottomOffset)
 
         // Layer 1: Snackbar host lifted slightly above the bottom-right floating controls
         SnackbarHost(
@@ -419,19 +426,19 @@ fun WorkspaceScreen(
         )
 
         // Layer 2: Crash-isolated bottom-right floating dual controls & menus
-        // Render only after DataStore emits initial saved offset so cold-start never jumps from 0dp.
-        if (userFloatingOffsetDp != null) {
+        // Render only after DataStore emits initial saved portrait ratio so cold-start never jumps.
+        if (userPortraitRatio != null) {
             FloatingWorkspaceControlsOverlay(
                 expandedPanel = expandedPanel,
                 onChangePanel = { expandedPanel = it },
                 currentSection = currentSection,
                 supportsSplitScreen = supportsSplitScreen,
                 extraBottomPadding = floatingExtraBottomOffset,
-                savedOffsetDp = userFloatingOffsetDp,
-                onPersistOffsetDp = { newOffset ->
-                    persistedFloatingOffsetDp = newOffset
+                savedPortraitRatio = userPortraitRatio,
+                onPersistPortraitRatio = { newRatio ->
+                    persistedPortraitRatio = newRatio
                     scope.launch {
-                        container.preferencesStore.setFloatingControlsOffsetDp(newOffset)
+                        container.preferencesStore.setFloatingControlsPortraitRatio(newRatio)
                     }
                 },
                 tabs = tabSnapshot.tabs,

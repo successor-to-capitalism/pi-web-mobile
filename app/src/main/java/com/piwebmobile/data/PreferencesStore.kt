@@ -9,6 +9,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.piwebmobile.BuildConfig
@@ -59,6 +60,7 @@ data class AppSettings(
     val autoStartOnBoot: Boolean = false,
     val hasEverUsedOneTimeSu: Boolean = false,
     val rootfsMeta: InstalledRootfsMeta = InstalledRootfsMeta(),
+    val floatingControlsOffsetDp: Float = 0f,
 )
 
 class PreferencesStore(context: Context) {
@@ -79,6 +81,7 @@ class PreferencesStore(context: Context) {
         val ROOTFS_INSTALLED_AT = stringPreferencesKey("rootfs_installed_at")
         val SAVED_TABS_JSON = stringPreferencesKey("saved_tabs_json")
         val ACTIVE_TAB_ID = stringPreferencesKey("active_tab_id")
+        val FLOATING_CONTROLS_OFFSET_DP = floatPreferencesKey("floating_controls_offset_dp")
     }
 
     val settingsFlow: Flow<AppSettings> = dataStore.data.map { prefs ->
@@ -99,6 +102,7 @@ class PreferencesStore(context: Context) {
                 sha256 = prefs[Keys.ROOTFS_SHA256].orEmpty(),
                 installedAtEpochMs = prefs[Keys.ROOTFS_INSTALLED_AT]?.toLongOrNull() ?: 0L,
             ),
+            floatingControlsOffsetDp = (prefs[Keys.FLOATING_CONTROLS_OFFSET_DP] ?: 0f).coerceAtLeast(0f),
         )
     }
 
@@ -151,6 +155,12 @@ class PreferencesStore(context: Context) {
             } else {
                 it.remove(Keys.ACTIVE_TAB_ID)
             }
+        }
+    }
+
+    suspend fun setFloatingControlsOffsetDp(offsetDp: Float) {
+        dataStore.edit {
+            it[Keys.FLOATING_CONTROLS_OFFSET_DP] = offsetDp.coerceAtLeast(0f)
         }
     }
 }

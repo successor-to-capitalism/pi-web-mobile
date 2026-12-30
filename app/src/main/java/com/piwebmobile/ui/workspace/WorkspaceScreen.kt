@@ -94,6 +94,15 @@ fun WorkspaceScreen(
     val terminalSnapshot by container.terminalSessionManager.snapshot.collectAsState()
     val rootAudit by container.keepAliveHelper.rootAudit.collectAsState()
     val recentLogs by container.logStore.recentLines.collectAsState()
+    val appSettings by container.preferencesStore.settingsFlow.collectAsState(initial = null)
+    var persistedFloatingOffsetDp by remember { mutableStateOf<Float?>(null) }
+
+    LaunchedEffect(appSettings?.floatingControlsOffsetDp) {
+        val loaded = appSettings?.floatingControlsOffsetDp
+        if (loaded != null && persistedFloatingOffsetDp == null) {
+            persistedFloatingOffsetDp = loaded
+        }
+    }
 
     val supportsSplitScreen = configuration.screenWidthDp >= 680 ||
         (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && configuration.screenWidthDp >= 580)
@@ -396,6 +405,8 @@ fun WorkspaceScreen(
             (currentSection == WorkspaceSection.TERMINAL || currentSection == WorkspaceSection.SPLIT) &&
                 terminalSnapshot.activeTab?.kind == TerminalTabKind.BASH_SHELL
         val floatingExtraBottomOffset = if (terminalExtraKeysVisible) 84.dp else 0.dp
+        val userFloatingOffsetDp = persistedFloatingOffsetDp
+        val snackbarBottomOffset = maxOf((userFloatingOffsetDp ?: 0f).dp, floatingExtraBottomOffset)
 
         // Layer 1: Snackbar host lifted slightly above the bottom-right floating controls
         SnackbarHost(
@@ -403,18 +414,27 @@ fun WorkspaceScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 54.dp + floatingExtraBottomOffset, start = 12.dp, end = 12.dp)
+                .padding(bottom = 54.dp + snackbarBottomOffset, start = 12.dp, end = 12.dp)
                 .zIndex(40f),
         )
 
         // Layer 2: Crash-isolated bottom-right floating dual controls & menus
-        FloatingWorkspaceControlsOverlay(
-            expandedPanel = expandedPanel,
-            onChangePanel = { expandedPanel = it },
-            currentSection = currentSection,
-            supportsSplitScreen = supportsSplitScreen,
-            extraBottomPadding = floatingExtraBottomOffset,
-            tabs = tabSnapshot.tabs,
+        // Render only after DataStore emits initial saved offset so cold-start never jumps from 0dp.
+        if (userFloatingOffsetDp != null) {
+            FloatingWorkspaceControlsOverlay(
+                expandedPanel = expandedPanel,
+                onChangePanel = { expandedPanel = it },
+                currentSection = currentSection,
+                supportsSplitScreen = supportsSplitScreen,
+                extraBottomPadding = floatingExtraBottomOffset,
+                savedOffsetDp = userFloatingOffsetDp,
+                onPersistOffsetDp = { newOffset ->
+                    persistedFloatingOffsetDp = newOffset
+                    scope.launch {
+                        container.preferencesStore.setFloatingControlsOffsetDp(newOffset)
+                    }
+                },
+                tabs = tabSnapshot.tabs,
             activeTabId = tabSnapshot.activeTabId,
             onSelectSection = { section ->
                 if (section != WorkspaceSection.SETTINGS) {
@@ -459,7 +479,8 @@ fun WorkspaceScreen(
                 EngineService.restart(context)
                 Toast.makeText(context, "正在重启 Pi-Web 引擎...", Toast.LENGTH_SHORT).show()
             },
-        )
+            )
+        }
     }
 }
 

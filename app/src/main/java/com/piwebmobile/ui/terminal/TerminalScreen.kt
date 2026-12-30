@@ -36,10 +36,9 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,8 +57,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.piwebmobile.app.AppContainer
+import com.piwebmobile.terminal.ModifierState
 import com.piwebmobile.terminal.TerminalTabKind
-import com.piwebmobile.ui.theme.PiWebPalette
 import com.termux.terminal.KeyHandler
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
@@ -205,101 +204,86 @@ fun TerminalScreen(
             .fillMaxSize()
             .imePadding(),
     ) {
-        // Terminal Tab Strip & Quick Actions (modern white + subtle hairline border)
-        Surface(color = PiWebPalette.Bg, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+        // Terminal Tab Strip & Quick Actions
+        Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                        .padding(horizontal = 6.dp),
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        snapshot.tabs.forEach { tab ->
-                            val selected = tab.id == snapshot.activeTabId
-                            FilterChip(
-                                selected = selected,
-                                onClick = { manager.selectTab(tab.id) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = PiWebPalette.Bg,
-                                    labelColor = PiWebPalette.TextMuted,
-                                    selectedContainerColor = PiWebPalette.AccentSoft,
-                                    selectedLabelColor = PiWebPalette.Accent,
-                                ),
-                                border = FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
-                                    selected = selected,
-                                    borderColor = PiWebPalette.Border,
-                                    selectedBorderColor = PiWebPalette.Accent.copy(alpha = 0.4f),
-                                ),
-                                label = {
-                                    Text(
-                                        text = if (!tab.isRunning && tab.kind == TerminalTabKind.BASH_SHELL) {
-                                            "${tab.title} (已退出)"
-                                        } else {
-                                            tab.title
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                trailingIcon = if (tab.kind == TerminalTabKind.BASH_SHELL) {
-                                    {
-                                        IconButton(
-                                            onClick = { manager.closeTab(tab.id) },
-                                            modifier = Modifier.size(18.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Close,
-                                                contentDescription = "关闭终端",
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                        }
+                    snapshot.tabs.forEach { tab ->
+                        val selected = tab.id == snapshot.activeTabId
+                        FilterChip(
+                            selected = selected,
+                            onClick = { manager.selectTab(tab.id) },
+                            label = {
+                                Text(
+                                    text = if (!tab.isRunning && tab.kind == TerminalTabKind.BASH_SHELL) {
+                                        "${tab.title} (已退出)"
+                                    } else {
+                                        tab.title
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            trailingIcon = if (tab.kind == TerminalTabKind.BASH_SHELL) {
+                                {
+                                    IconButton(
+                                        onClick = { manager.closeTab(tab.id) },
+                                        modifier = Modifier.size(18.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "关闭终端",
+                                            modifier = Modifier.size(14.dp),
+                                        )
                                     }
-                                } else {
-                                    null
-                                },
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.width(4.dp))
-                    IconButton(
-                        onClick = { manager.createBashSession() },
-                        enabled = isRootfsInstalled,
-                        modifier = Modifier.size(34.dp),
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = "新建 Bash 会话")
-                    }
-                    IconButton(
-                        onClick = { manager.pasteFromClipboard() },
-                        enabled = !isReadOnly,
-                        modifier = Modifier.size(34.dp),
-                    ) {
-                        Icon(Icons.Default.ContentPaste, contentDescription = "粘贴")
-                    }
-                    IconButton(
-                        onClick = { manager.clearActiveScreen() },
-                        modifier = Modifier.size(34.dp),
-                    ) {
-                        Icon(Icons.Default.DeleteSweep, contentDescription = "清屏")
-                    }
-                    IconButton(
-                        onClick = { showSoftKeyboard() },
-                        enabled = !isReadOnly,
-                        modifier = Modifier.size(34.dp),
-                    ) {
-                        Icon(Icons.Default.Keyboard, contentDescription = "弹出软键盘")
+                                }
+                            } else {
+                                null
+                            },
+                        )
                     }
                 }
-                HorizontalDivider(color = PiWebPalette.Border)
+
+                Spacer(modifier = Modifier.width(4.dp))
+                IconButton(
+                    onClick = { manager.createBashSession() },
+                    enabled = isRootfsInstalled,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "新建 Bash 会话")
+                }
+                IconButton(
+                    onClick = { manager.pasteFromClipboard() },
+                    enabled = !isReadOnly,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(Icons.Default.ContentPaste, contentDescription = "粘贴")
+                }
+                IconButton(
+                    onClick = { manager.clearActiveScreen() },
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(Icons.Default.DeleteSweep, contentDescription = "清屏")
+                }
+                IconButton(
+                    onClick = { showSoftKeyboard() },
+                    enabled = !isReadOnly,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(Icons.Default.Keyboard, contentDescription = "弹出软键盘")
+                }
             }
         }
 
@@ -347,7 +331,7 @@ fun TerminalScreen(
             )
         }
 
-        // Extra Keys Bar (shown for interactive Bash tabs; right inset avoids overlapping bottom-right floating controls)
+        // Extra Keys Bar (shown for interactive Bash tabs)
         if (!isReadOnly) {
             ExtraKeysBar(
                 ctrlState = snapshot.ctrlState,
@@ -357,7 +341,6 @@ fun TerminalScreen(
                 onToggleAlt = { lock -> manager.toggleAlt(lock) },
                 onSendKeyCode = { code -> sendKeyCodeWithModifiers(code) },
                 onSendText = { text -> manager.sendText(text) },
-                modifier = Modifier.padding(end = 104.dp),
             )
         }
     }

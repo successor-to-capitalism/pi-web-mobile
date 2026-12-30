@@ -5,7 +5,6 @@
 package com.piwebmobile.ui.terminal
 
 import android.view.KeyEvent
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -20,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,7 +32,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.piwebmobile.terminal.ModifierState
-import com.piwebmobile.ui.theme.PiWebPalette
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -55,8 +54,8 @@ fun ExtraKeysBar(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        color = PiWebPalette.Bg,
-        border = BorderStroke(1.dp, PiWebPalette.Border),
+        tonalElevation = 4.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
@@ -188,26 +187,20 @@ private fun ModifierKeyButton(
     onDoubleOrLongClick: () -> Unit,
 ) {
     val containerColor = when (state) {
-        ModifierState.OFF -> PiWebPalette.BgSubtle
-        ModifierState.ARMED -> PiWebPalette.AccentSoft
-        ModifierState.LOCKED -> PiWebPalette.Accent
+        ModifierState.OFF -> MaterialTheme.colorScheme.surfaceVariant
+        ModifierState.ARMED -> MaterialTheme.colorScheme.primaryContainer
+        ModifierState.LOCKED -> MaterialTheme.colorScheme.primary
     }
     val contentColor = when (state) {
-        ModifierState.OFF -> PiWebPalette.Text
-        ModifierState.ARMED -> PiWebPalette.Accent
-        ModifierState.LOCKED -> androidx.compose.ui.graphics.Color.White
-    }
-    val borderColor = when (state) {
-        ModifierState.OFF -> PiWebPalette.Border
-        ModifierState.ARMED -> PiWebPalette.Accent.copy(alpha = 0.45f)
-        ModifierState.LOCKED -> PiWebPalette.Accent
+        ModifierState.OFF -> MaterialTheme.colorScheme.onSurfaceVariant
+        ModifierState.ARMED -> MaterialTheme.colorScheme.onPrimaryContainer
+        ModifierState.LOCKED -> MaterialTheme.colorScheme.onPrimary
     }
     val displayText = if (state == ModifierState.LOCKED) "$label*" else label
 
     Surface(
         color = containerColor,
         contentColor = contentColor,
-        border = BorderStroke(1.dp, borderColor),
         shape = RoundedCornerShape(6.dp),
         modifier = Modifier
             .height(34.dp)
@@ -243,13 +236,12 @@ private fun RepeatableKeyButton(
     val scope = rememberCoroutineScope()
 
     Surface(
-        color = PiWebPalette.BgSubtle,
+        color = MaterialTheme.colorScheme.surfaceVariant,
         contentColor = if (enabled) {
-            PiWebPalette.Text
+            MaterialTheme.colorScheme.onSurfaceVariant
         } else {
-            PiWebPalette.TextMuted.copy(alpha = 0.4f)
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
         },
-        border = BorderStroke(1.dp, PiWebPalette.Border),
         shape = RoundedCornerShape(6.dp),
         modifier = Modifier
             .height(34.dp)

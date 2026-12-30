@@ -1,19 +1,24 @@
 /**
  * Native PTY terminal screen embedding Termux [TerminalView] + [ExtraKeysBar].
  *
- * Tracks applied font size in Compose (`appliedTextSizePx`) because `TerminalRenderer.mTextSize`
- * is package-private in `com.termux.view`, and initializes `setTextSize` before `attachSession`.
+ * Uses the original Material 3 baseline color scheme so terminal tabs and extra-key buttons
+ * preserve their original appearance, creates an isolated [TerminalView] per tab (`key(activeTabId)`)
+ * with `post { requestFocus(); restartInput(); showSoftInput() }` for reliable Android IME input,
+ * and defaults to `InputType.TYPE_NULL` (Termux standard, except Samsung IME) so OEM keyboards
+ * never swallow composing characters.
  */
 package com.piwebmobile.ui.terminal
 
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
+import android.provider.Settings
 import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -41,11 +46,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,7 +64,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.piwebmobile.app.AppContainer
-import com.piwebmobile.terminal.ModifierState
 import com.piwebmobile.terminal.TerminalTabKind
 import com.termux.terminal.KeyHandler
 import com.termux.terminal.TerminalSession
@@ -107,17 +113,30 @@ fun TerminalScreen(
 
     val isReadOnly = snapshot.activeTab?.kind == TerminalTabKind.ENGINE_LOGS
 
+    val enforceCharBasedInput = remember(context) {
+        val imeId = runCatching {
+            Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+        }.getOrNull().orEmpty().lowercase()
+        imeId.contains("samsung") || imeId.contains("honeyboard")
+    }
+
     fun spToPx(sp: Int): Int = TypedValue.applyDimension(
         TypedValue.COMPLEX_UNIT_SP,
         sp.toFloat(),
         context.resources.displayMetrics,
     ).roundToInt().coerceAtLeast(16)
 
-    fun showSoftKeyboard() {
-        val view = terminalViewRef ?: return
-        view.requestFocus()
-        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+    fun showSoftKeyboard(view: TerminalView? = terminalViewRef) {
+        val targetView = view ?: return
+        if (manager.isActiveTabReadOnly()) return
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+        targetView.post {
+            if (!targetView.hasFocus()) {
+                targetView.requestFocus()
+            }
+            imm.restartInput(targetView)
+            imm.showSoftInput(targetView, InputMethodManager.SHOW_IMPLICIT)
+        }
     }
 
     fun sendKeyCodeWithModifiers(keyCode: Int) {
@@ -131,217 +150,237 @@ fun TerminalScreen(
         view.handleKeyCode(keyCode, mod)
     }
 
-    val viewClient = remember(manager) {
-        object : TerminalViewClient {
-            override fun onScale(scale: Float): Float {
-                if (scale < 0.9f || scale > 1.1f) {
-                    val delta = if (scale > 1.0f) 1 else -1
-                    val newSp = manager.adjustFontSize(delta)
-                    val newPx = spToPx(newSp)
-                    terminalViewRef?.setTextSize(newPx)
-                    appliedTextSizePx = newPx
-                    return 1.0f
-                }
-                return scale
-            }
-
-            override fun onSingleTapUp(e: MotionEvent?) {
-                if (!manager.isActiveTabReadOnly()) {
-                    showSoftKeyboard()
-                }
-            }
-
-            override fun shouldBackButtonBeMappedToEscape(): Boolean = false
-
-            override fun shouldEnforceCharBasedInput(): Boolean = true
-
-            override fun shouldUseCtrlSpaceWorkaround(): Boolean = false
-
-            override fun isTerminalViewSelected(): Boolean = !manager.isActiveTabReadOnly()
-
-            override fun copyModeChanged(copyMode: Boolean) = Unit
-
-            override fun onKeyDown(keyCode: Int, e: KeyEvent?, session: TerminalSession?): Boolean {
-                // Swallow typing into the read-only Engine Logs tab
-                return manager.isActiveTabReadOnly()
-            }
-
-            override fun onKeyUp(keyCode: Int, e: KeyEvent?): Boolean = false
-
-            override fun onLongPress(event: MotionEvent?): Boolean {
-                // Return false so Termux TerminalView activates native long-press text selection handles
-                return false
-            }
-
-            override fun readControlKey(): Boolean = manager.readAndConsumeControlKey()
-
-            override fun readAltKey(): Boolean = manager.readAndConsumeAltKey()
-
-            override fun readShiftKey(): Boolean = false
-
-            override fun readFnKey(): Boolean = false
-
-            override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession?): Boolean {
-                return manager.isActiveTabReadOnly()
-            }
-
-            override fun onEmulatorSet() {
-                manager.onEmulatorReady(terminalViewRef?.currentSession)
-            }
-
-            override fun logError(tag: String?, message: String?) = Unit
-            override fun logWarn(tag: String?, message: String?) = Unit
-            override fun logInfo(tag: String?, message: String?) = Unit
-            override fun logDebug(tag: String?, message: String?) = Unit
-            override fun logVerbose(tag: String?, message: String?) = Unit
-            override fun logStackTraceWithMessage(tag: String?, message: String?, e: Exception?) = Unit
-            override fun logStackTrace(tag: String?, e: Exception?) = Unit
-        }
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .imePadding(),
-    ) {
-        // Terminal Tab Strip & Quick Actions
-        Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+    // Wrap terminal UI in default M3 baseline colorScheme to preserve original terminal/button colors
+    MaterialTheme(colorScheme = lightColorScheme()) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .imePadding(),
+        ) {
+            // Terminal Tab Strip & Quick Actions
+            Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    snapshot.tabs.forEach { tab ->
-                        val selected = tab.id == snapshot.activeTabId
-                        FilterChip(
-                            selected = selected,
-                            onClick = { manager.selectTab(tab.id) },
-                            label = {
-                                Text(
-                                    text = if (!tab.isRunning && tab.kind == TerminalTabKind.BASH_SHELL) {
-                                        "${tab.title} (已退出)"
-                                    } else {
-                                        tab.title
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            trailingIcon = if (tab.kind == TerminalTabKind.BASH_SHELL) {
-                                {
-                                    IconButton(
-                                        onClick = { manager.closeTab(tab.id) },
-                                        modifier = Modifier.size(18.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Close,
-                                            contentDescription = "关闭终端",
-                                            modifier = Modifier.size(14.dp),
-                                        )
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        snapshot.tabs.forEach { tab ->
+                            val selected = tab.id == snapshot.activeTabId
+                            FilterChip(
+                                selected = selected,
+                                onClick = { manager.selectTab(tab.id) },
+                                label = {
+                                    Text(
+                                        text = if (!tab.isRunning && tab.kind == TerminalTabKind.BASH_SHELL) {
+                                            "${tab.title} (已退出)"
+                                        } else {
+                                            tab.title
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                trailingIcon = if (tab.kind == TerminalTabKind.BASH_SHELL) {
+                                    {
+                                        IconButton(
+                                            onClick = { manager.closeTab(tab.id) },
+                                            modifier = Modifier.size(18.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "关闭终端",
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
                                     }
-                                }
-                            } else {
-                                null
-                            },
-                        )
+                                } else {
+                                    null
+                                },
+                            )
+                        }
                     }
-                }
 
-                Spacer(modifier = Modifier.width(4.dp))
-                IconButton(
-                    onClick = { manager.createBashSession() },
-                    enabled = isRootfsInstalled,
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = "新建 Bash 会话")
-                }
-                IconButton(
-                    onClick = { manager.pasteFromClipboard() },
-                    enabled = !isReadOnly,
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Icon(Icons.Default.ContentPaste, contentDescription = "粘贴")
-                }
-                IconButton(
-                    onClick = { manager.clearActiveScreen() },
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Icon(Icons.Default.DeleteSweep, contentDescription = "清屏")
-                }
-                IconButton(
-                    onClick = { showSoftKeyboard() },
-                    enabled = !isReadOnly,
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Icon(Icons.Default.Keyboard, contentDescription = "弹出软键盘")
+                    Spacer(modifier = Modifier.width(4.dp))
+                    IconButton(
+                        onClick = { manager.createBashSession() },
+                        enabled = isRootfsInstalled,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "新建 Bash 会话")
+                    }
+                    IconButton(
+                        onClick = { manager.pasteFromClipboard() },
+                        enabled = !isReadOnly,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(Icons.Default.ContentPaste, contentDescription = "粘贴")
+                    }
+                    IconButton(
+                        onClick = { manager.clearActiveScreen() },
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(Icons.Default.DeleteSweep, contentDescription = "清屏")
+                    }
+                    IconButton(
+                        onClick = { showSoftKeyboard() },
+                        enabled = !isReadOnly,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(Icons.Default.Keyboard, contentDescription = "弹出软键盘")
+                    }
                 }
             }
-        }
 
-        // TerminalView Surface
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .background(androidx.compose.ui.graphics.Color.Black),
-        ) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { ctx ->
-                    TerminalView(ctx, null).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                        )
-                        setBackgroundColor(Color.BLACK)
-                        isFocusable = true
-                        isFocusableInTouchMode = true
-                        setTerminalViewClient(viewClient)
-                        // CRITICAL: setTextSize initializes mRenderer before attachSession/updateSize
-                        val initialPx = spToPx(snapshot.fontSizeSp)
-                        setTextSize(initialPx)
-                        appliedTextSizePx = initialPx
-                        setTypeface(Typeface.MONOSPACE)
-                        terminalViewRef = this
-                        activeSession?.let { attachSession(it) }
-                    }
-                },
-                update = { view ->
-                    terminalViewRef = view
-                    val desiredPx = spToPx(snapshot.fontSizeSp)
-                    if (view.mRenderer == null || appliedTextSizePx != desiredPx) {
-                        view.setTextSize(desiredPx)
-                        appliedTextSizePx = desiredPx
-                    }
-                    val target = activeSession
-                    if (target != null && view.currentSession !== target) {
-                        view.attachSession(target)
-                        view.onScreenUpdated()
-                    }
-                },
-            )
-        }
+            // TerminalView Surface (isolated per tab id so IME InputConnection & focus never go stale)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(androidx.compose.ui.graphics.Color.Black),
+            ) {
+                key(snapshot.activeTabId) {
+                    val tabReadOnly = isReadOnly
+                    val sessionForTab = activeSession
+                    val viewClient = remember(snapshot.activeTabId, manager, enforceCharBasedInput) {
+                        object : TerminalViewClient {
+                            override fun onScale(scale: Float): Float {
+                                if (scale < 0.9f || scale > 1.1f) {
+                                    val delta = if (scale > 1.0f) 1 else -1
+                                    val newSp = manager.adjustFontSize(delta)
+                                    val newPx = spToPx(newSp)
+                                    terminalViewRef?.setTextSize(newPx)
+                                    appliedTextSizePx = newPx
+                                    return 1.0f
+                                }
+                                return scale
+                            }
 
-        // Extra Keys Bar (shown for interactive Bash tabs)
-        if (!isReadOnly) {
-            ExtraKeysBar(
-                ctrlState = snapshot.ctrlState,
-                altState = snapshot.altState,
-                enabled = !isReadOnly,
-                onToggleCtrl = { lock -> manager.toggleCtrl(lock) },
-                onToggleAlt = { lock -> manager.toggleAlt(lock) },
-                onSendKeyCode = { code -> sendKeyCodeWithModifiers(code) },
-                onSendText = { text -> manager.sendText(text) },
-            )
+                            override fun onSingleTapUp(e: MotionEvent?) {
+                                if (tabReadOnly) {
+                                    Toast.makeText(
+                                        context,
+                                        "Engine Logs 为只读日志，请点右上角 + 新建 Bash 终端",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                } else {
+                                    showSoftKeyboard(terminalViewRef)
+                                }
+                            }
+
+                            override fun shouldBackButtonBeMappedToEscape(): Boolean = false
+
+                            override fun shouldEnforceCharBasedInput(): Boolean = enforceCharBasedInput
+
+                            override fun shouldUseCtrlSpaceWorkaround(): Boolean = false
+
+                            override fun isTerminalViewSelected(): Boolean = !tabReadOnly
+
+                            override fun copyModeChanged(copyMode: Boolean) = Unit
+
+                            override fun onKeyDown(keyCode: Int, e: KeyEvent?, session: TerminalSession?): Boolean {
+                                return tabReadOnly
+                            }
+
+                            override fun onKeyUp(keyCode: Int, e: KeyEvent?): Boolean = false
+
+                            override fun onLongPress(event: MotionEvent?): Boolean = false
+
+                            override fun readControlKey(): Boolean = manager.readAndConsumeControlKey()
+
+                            override fun readAltKey(): Boolean = manager.readAndConsumeAltKey()
+
+                            override fun readShiftKey(): Boolean = false
+
+                            override fun readFnKey(): Boolean = false
+
+                            override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession?): Boolean {
+                                return tabReadOnly
+                            }
+
+                            override fun onEmulatorSet() {
+                                val view = terminalViewRef
+                                manager.onEmulatorReady(view?.currentSession)
+                                if (!tabReadOnly && view != null) {
+                                    showSoftKeyboard(view)
+                                }
+                            }
+
+                            override fun logError(tag: String?, message: String?) = Unit
+                            override fun logWarn(tag: String?, message: String?) = Unit
+                            override fun logInfo(tag: String?, message: String?) = Unit
+                            override fun logDebug(tag: String?, message: String?) = Unit
+                            override fun logVerbose(tag: String?, message: String?) = Unit
+                            override fun logStackTraceWithMessage(tag: String?, message: String?, e: Exception?) = Unit
+                            override fun logStackTrace(tag: String?, e: Exception?) = Unit
+                        }
+                    }
+
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            TerminalView(ctx, null).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                )
+                                setBackgroundColor(Color.BLACK)
+                                isFocusable = !tabReadOnly
+                                isFocusableInTouchMode = !tabReadOnly
+                                setTerminalViewClient(viewClient)
+                                // CRITICAL: setTextSize initializes mRenderer before attachSession/updateSize
+                                val initialPx = spToPx(snapshot.fontSizeSp)
+                                setTextSize(initialPx)
+                                appliedTextSizePx = initialPx
+                                setTypeface(Typeface.MONOSPACE)
+                                terminalViewRef = this
+                                sessionForTab?.let { attachSession(it) }
+                                if (!tabReadOnly) {
+                                    showSoftKeyboard(this)
+                                }
+                            }
+                        },
+                        update = { view ->
+                            terminalViewRef = view
+                            view.isFocusable = !tabReadOnly
+                            view.isFocusableInTouchMode = !tabReadOnly
+                            val desiredPx = spToPx(snapshot.fontSizeSp)
+                            if (view.mRenderer == null || appliedTextSizePx != desiredPx) {
+                                view.setTextSize(desiredPx)
+                                appliedTextSizePx = desiredPx
+                            }
+                            if (sessionForTab != null && view.currentSession !== sessionForTab) {
+                                view.attachSession(sessionForTab)
+                                view.onScreenUpdated()
+                                if (!tabReadOnly) {
+                                    showSoftKeyboard(view)
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+
+            // Extra Keys Bar (full-width, zero right gap; floating buttons move up cleanly above it)
+            if (!isReadOnly) {
+                ExtraKeysBar(
+                    ctrlState = snapshot.ctrlState,
+                    altState = snapshot.altState,
+                    enabled = !isReadOnly,
+                    onToggleCtrl = { lock -> manager.toggleCtrl(lock) },
+                    onToggleAlt = { lock -> manager.toggleAlt(lock) },
+                    onSendKeyCode = { code -> sendKeyCodeWithModifiers(code) },
+                    onSendText = { text -> manager.sendText(text) },
+                )
+            }
         }
     }
 }

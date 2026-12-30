@@ -68,6 +68,7 @@ import com.piwebmobile.engine.EnginePhase
 import com.piwebmobile.engine.EngineService
 import com.piwebmobile.engine.EngineStateHolder
 import com.piwebmobile.engine.RootAuditState
+import com.piwebmobile.terminal.TerminalTabKind
 import com.piwebmobile.ui.settings.SettingsScreen
 import com.piwebmobile.ui.terminal.TerminalScreen
 import com.piwebmobile.ui.theme.PiWebPalette
@@ -93,6 +94,7 @@ fun WorkspaceScreen(
     val authState by container.geckoRuntimeHolder.authState.collectAsState()
     val tabSnapshot by container.webTabManager.snapshot.collectAsState()
     val activeSession by container.webTabManager.activeSession.collectAsState()
+    val terminalSnapshot by container.terminalSessionManager.snapshot.collectAsState()
     val rootAudit by container.keepAliveHelper.rootAudit.collectAsState()
     val recentLogs by container.logStore.recentLines.collectAsState()
 
@@ -393,13 +395,18 @@ fun WorkspaceScreen(
             }
         }
 
+        val terminalExtraKeysVisible =
+            (currentSection == WorkspaceSection.TERMINAL || currentSection == WorkspaceSection.SPLIT) &&
+                terminalSnapshot.activeTab?.kind == TerminalTabKind.BASH_SHELL
+        val floatingExtraBottomOffset = if (terminalExtraKeysVisible) 84.dp else 0.dp
+
         // Layer 1: Snackbar host lifted slightly above the bottom-right floating controls
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 54.dp, start = 12.dp, end = 12.dp)
+                .padding(bottom = 54.dp + floatingExtraBottomOffset, start = 12.dp, end = 12.dp)
                 .zIndex(40f),
         )
 
@@ -409,6 +416,7 @@ fun WorkspaceScreen(
             onChangePanel = { expandedPanel = it },
             currentSection = currentSection,
             supportsSplitScreen = supportsSplitScreen,
+            extraBottomPadding = floatingExtraBottomOffset,
             tabs = tabSnapshot.tabs,
             activeTabId = tabSnapshot.activeTabId,
             onSelectSection = { section ->

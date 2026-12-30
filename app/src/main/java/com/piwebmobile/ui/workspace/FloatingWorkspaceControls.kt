@@ -15,6 +15,7 @@
 package com.piwebmobile.ui.workspace
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -76,6 +77,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -96,6 +98,7 @@ fun FloatingWorkspaceControlsOverlay(
     onChangePanel: (FloatingPanel) -> Unit,
     currentSection: WorkspaceSection,
     supportsSplitScreen: Boolean,
+    extraBottomPadding: Dp = 0.dp,
     tabs: List<WebTabUiState>,
     activeTabId: String?,
     onSelectSection: (WorkspaceSection) -> Unit,
@@ -108,6 +111,10 @@ fun FloatingWorkspaceControlsOverlay(
     onRestartEngine: () -> Unit,
 ) {
     var renamingTab by remember { mutableStateOf<WebTabUiState?>(null) }
+    val animatedBottomPadding by animateDpAsState(
+        targetValue = 10.dp + extraBottomPadding,
+        label = "floatingControlsBottomOffset",
+    )
 
     Box(
         modifier = Modifier
@@ -133,7 +140,7 @@ fun FloatingWorkspaceControlsOverlay(
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(end = 10.dp, bottom = 10.dp),
+                .padding(end = 10.dp, bottom = animatedBottomPadding),
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {

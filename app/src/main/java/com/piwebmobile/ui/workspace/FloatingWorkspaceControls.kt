@@ -46,7 +46,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -194,12 +193,11 @@ fun FloatingWorkspaceControlsOverlay(
                 )
             }
 
-            // Measure safe-area height WITHOUT IME so orientation scaling uses the orientation's full
-            // distributable height `S`, while `.imePadding()` below shifts the bottom floor to keyboard top.
+            // Measure full-screen height above navigation bar (status bar hidden) so orientation scaling
+            // uses the full distributable height `S`, while `.imePadding()` shifts the floor to keyboard top.
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
                     .navigationBarsPadding(),
             ) {
                 val distributableHeightDp = (maxHeight.value - TRIGGER_HEIGHT_DP - BASE_BOTTOM_MARGIN_DP)

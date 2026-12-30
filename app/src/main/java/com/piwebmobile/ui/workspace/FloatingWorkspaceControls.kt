@@ -5,7 +5,7 @@
  * Layout:
  * - Bottom-right anchor pair:
  *   - Right button: compact main FAB expanding a slender vertical column of all app actions
- *     (Web / Terminal / Split[wide] / Settings / New Tab / Reload / Copy URL / Restart Engine).
+ *     (Web / Terminal / Split[wide] / Settings / New Tab / Reload / Restart Engine).
  *   - Left button: compact tab switcher button expanding a pure tab list menu where each tab
  *     shows a single line (custom name <= 10 chars, or live first 10 chars of user's latest sentence)
  *     plus rename and close controls.
@@ -45,7 +45,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Language
@@ -107,7 +106,6 @@ fun FloatingWorkspaceControlsOverlay(
     onCloseTab: (String) -> Unit,
     onNewTab: () -> Unit,
     onReload: () -> Unit,
-    onCopyUrl: () -> Unit,
     onRestartEngine: () -> Unit,
 ) {
     var renamingTab by remember { mutableStateOf<WebTabUiState?>(null) }
@@ -169,10 +167,6 @@ fun FloatingWorkspaceControlsOverlay(
                     },
                     onReload = {
                         onReload()
-                        onChangePanel(FloatingPanel.NONE)
-                    },
-                    onCopyUrl = {
-                        onCopyUrl()
                         onChangePanel(FloatingPanel.NONE)
                     },
                     onRestartEngine = {
@@ -326,7 +320,6 @@ private fun ActionsVerticalColumn(
     onSelectSection: (WorkspaceSection) -> Unit,
     onNewTab: () -> Unit,
     onReload: () -> Unit,
-    onCopyUrl: () -> Unit,
     onRestartEngine: () -> Unit,
 ) {
     Surface(
@@ -383,12 +376,6 @@ private fun ActionsVerticalColumn(
                 label = "刷新页面",
                 selected = false,
                 onClick = onReload,
-            )
-            CompactActionRow(
-                icon = Icons.Default.ContentCopy,
-                label = "复制链接",
-                selected = false,
-                onClick = onCopyUrl,
             )
             CompactActionRow(
                 icon = Icons.Default.RestartAlt,

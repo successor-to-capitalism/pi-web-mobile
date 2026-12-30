@@ -5,6 +5,7 @@
 package com.piwebmobile.ui.terminal
 
 import android.view.KeyEvent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -19,13 +20,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -54,16 +56,18 @@ fun ExtraKeysBar(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        tonalElevation = 4.dp,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = Color.Black,
+        contentColor = Color.White,
         modifier = modifier.fillMaxWidth(),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(color = Color.White.copy(alpha = 0.25f))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -173,6 +177,7 @@ fun ExtraKeysBar(
                     onTrigger = { onSendKeyCode(KeyEvent.KEYCODE_PAGE_DOWN) },
                 )
             }
+            }
         }
     }
 }
@@ -187,20 +192,30 @@ private fun ModifierKeyButton(
     onDoubleOrLongClick: () -> Unit,
 ) {
     val containerColor = when (state) {
-        ModifierState.OFF -> MaterialTheme.colorScheme.surfaceVariant
-        ModifierState.ARMED -> MaterialTheme.colorScheme.primaryContainer
-        ModifierState.LOCKED -> MaterialTheme.colorScheme.primary
+        ModifierState.OFF -> Color.Black
+        ModifierState.ARMED -> Color.Black
+        ModifierState.LOCKED -> Color.White
     }
     val contentColor = when (state) {
-        ModifierState.OFF -> MaterialTheme.colorScheme.onSurfaceVariant
-        ModifierState.ARMED -> MaterialTheme.colorScheme.onPrimaryContainer
-        ModifierState.LOCKED -> MaterialTheme.colorScheme.onPrimary
+        ModifierState.OFF -> Color.White
+        ModifierState.ARMED -> Color.White
+        ModifierState.LOCKED -> Color.Black
     }
-    val displayText = if (state == ModifierState.LOCKED) "$label*" else label
+    val borderStroke = when (state) {
+        ModifierState.OFF -> BorderStroke(1.dp, Color.White.copy(alpha = 0.35f))
+        ModifierState.ARMED -> BorderStroke(1.5.dp, Color.White)
+        ModifierState.LOCKED -> BorderStroke(1.5.dp, Color.White)
+    }
+    val displayText = when (state) {
+        ModifierState.OFF -> label
+        ModifierState.ARMED -> "$label·"
+        ModifierState.LOCKED -> "$label*"
+    }
 
     Surface(
         color = containerColor,
         contentColor = contentColor,
+        border = borderStroke,
         shape = RoundedCornerShape(6.dp),
         modifier = Modifier
             .height(34.dp)
@@ -236,12 +251,13 @@ private fun RepeatableKeyButton(
     val scope = rememberCoroutineScope()
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        color = Color.Black,
         contentColor = if (enabled) {
-            MaterialTheme.colorScheme.onSurfaceVariant
+            Color.White
         } else {
-            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+            Color.White.copy(alpha = 0.35f)
         },
+        border = BorderStroke(1.dp, Color.White.copy(alpha = if (enabled) 0.35f else 0.15f)),
         shape = RoundedCornerShape(6.dp),
         modifier = Modifier
             .height(34.dp)

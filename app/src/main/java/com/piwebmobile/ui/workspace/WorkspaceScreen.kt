@@ -6,9 +6,6 @@
 package com.piwebmobile.ui.workspace
 
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.res.Configuration
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -456,16 +453,6 @@ fun WorkspaceScreen(
                             container.webTabManager.initializeAndLoadAfterAuth()
                         }
                     }
-                }
-            },
-            onCopyUrl = {
-                val url = container.webTabManager.activeTabUrl()
-                if (!url.isNullOrBlank()) {
-                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    cm?.setPrimaryClip(ClipData.newPlainText("Pi-Web URL", url))
-                    Toast.makeText(context, "已复制链接", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(context, "当前无可用链接", Toast.LENGTH_SHORT).show()
                 }
             },
             onRestartEngine = {

@@ -98,6 +98,9 @@ class GeckoRuntimeHolder(
     @Volatile
     private var extensionPort: WebExtension.Port? = null
 
+    private val _installedExtension = MutableStateFlow<WebExtension?>(null)
+    val installedExtension: StateFlow<WebExtension?> = _installedExtension.asStateFlow()
+
     @Volatile
     private var portReadyDeferred: CompletableDeferred<WebExtension.Port> = CompletableDeferred()
 
@@ -134,7 +137,7 @@ class GeckoRuntimeHolder(
                 .javaScriptEnabled(true)
                 .webFontsEnabled(true)
                 .allowInsecureConnections(GeckoRuntimeSettings.ALLOW_ALL)
-                .preferredColorScheme(GeckoRuntimeSettings.COLOR_SCHEME_SYSTEM)
+                .preferredColorScheme(GeckoRuntimeSettings.COLOR_SCHEME_LIGHT)
                 .consoleOutput(BuildConfig.DEBUG)
                 .remoteDebuggingEnabled(BuildConfig.DEBUG)
                 .build()
@@ -218,6 +221,7 @@ class GeckoRuntimeHolder(
                 { ext ->
                     if (ext != null) {
                         ext.setMessageDelegate(messageDelegate, NATIVE_APP_ID)
+                        _installedExtension.value = ext
                         logStore.appendHostLog("Built-in extension pi-auth installed (v${ext.metaData.version}).")
                     }
                 },
@@ -360,6 +364,7 @@ class GeckoRuntimeHolder(
         private const val EXTENSION_URI = "resource://android/assets/extensions/pi-auth/"
         private const val EXTENSION_ID = "pi-auth@piwebmobile.local"
         private const val NATIVE_APP_ID = "piAuth"
+        const val TAB_BRIDGE_APP_ID = "piTabBridge"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 }

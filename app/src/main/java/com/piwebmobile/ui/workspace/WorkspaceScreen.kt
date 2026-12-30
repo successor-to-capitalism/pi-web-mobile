@@ -1,7 +1,7 @@
 /**
- * Main workspace shell coordinating the GeckoView multi-tab Pi-Web workspace, native terminal,
- * settings/file bridge, adaptive split-screen (landscape/tablet draggable divider),
- * live engine/auth diagnostics when warming up, and back-button handling.
+ * Full-screen borderless workspace shell hosting the GeckoView multi-tab Pi-Web workspace,
+ * native terminal, settings/file bridge, adaptive split-screen (landscape/tablet draggable divider),
+ * live engine/auth diagnostics when warming up, and the crash-isolated bottom-right floating controls.
  */
 package com.piwebmobile.ui.workspace
 
@@ -13,45 +13,28 @@ import android.content.res.Configuration
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.filled.ViewSidebar
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -77,19 +60,20 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.piwebmobile.app.AppContainer
 import com.piwebmobile.browser.DownloadEvent
 import com.piwebmobile.browser.WebAuthState
-import com.piwebmobile.browser.WebTabUiState
 import com.piwebmobile.engine.EnginePhase
 import com.piwebmobile.engine.EngineService
 import com.piwebmobile.engine.EngineStateHolder
 import com.piwebmobile.engine.RootAuditState
 import com.piwebmobile.ui.settings.SettingsScreen
 import com.piwebmobile.ui.terminal.TerminalScreen
+import com.piwebmobile.ui.theme.PiWebPalette
 import kotlinx.coroutines.launch
 
-private enum class WorkspaceSection {
+enum class WorkspaceSection {
     SPLIT,
     WEB,
     TERMINAL,
@@ -118,6 +102,7 @@ fun WorkspaceScreen(
     var currentSection by rememberSaveable {
         mutableStateOf(if (supportsSplitScreen) WorkspaceSection.SPLIT else WorkspaceSection.WEB)
     }
+    var expandedPanel by remember { mutableStateOf(FloatingPanel.NONE) }
     var openKeepAliveDirectly by rememberSaveable { mutableStateOf(false) }
     var splitRatio by rememberSaveable { mutableFloatStateOf(0.58f) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
@@ -175,8 +160,12 @@ fun WorkspaceScreen(
         }
     }
 
-    // Android Back key: navigate inside GeckoSession first; double-back moves to background without stopping engine
+    // Back key: collapse floating panel first -> return from sub-view -> GeckoSession back -> double-back to background
     BackHandler {
+        if (expandedPanel != FloatingPanel.NONE) {
+            expandedPanel = FloatingPanel.NONE
+            return@BackHandler
+        }
         if (currentSection == WorkspaceSection.TERMINAL || currentSection == WorkspaceSection.SETTINGS) {
             currentSection = if (supportsSplitScreen) WorkspaceSection.SPLIT else WorkspaceSection.WEB
             return@BackHandler
@@ -196,11 +185,16 @@ fun WorkspaceScreen(
     val isReadyForWeb = engineStatus.phase == EnginePhase.RUNNING && authState is WebAuthState.Authenticated
 
     val webPaneContent: @Composable (Modifier) -> Unit = { paneModifier ->
-        Column(modifier = paneModifier.fillMaxSize()) {
+        Column(
+            modifier = paneModifier
+                .fillMaxSize()
+                .background(PiWebPalette.Bg),
+        ) {
             AnimatedVisibility(visible = rootAudit.state == RootAuditState.PERSISTENT_ROOT_DETECTED) {
                 Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    color = PiWebPalette.DangerBg,
+                    contentColor = PiWebPalette.Danger,
+                    border = BorderStroke(1.dp, PiWebPalette.DangerBorder),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -217,7 +211,7 @@ fun WorkspaceScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        Button(
+                        OutlinedButton(
                             onClick = {
                                 openKeepAliveDirectly = true
                                 currentSection = WorkspaceSection.SETTINGS
@@ -229,39 +223,6 @@ fun WorkspaceScreen(
                 }
             }
 
-            EngineWakeupBanner(
-                visible = !isReadyForWeb,
-                enginePhase = engineStatus.phase,
-                engineDetail = engineStatus.detail,
-                authState = authState,
-                onRetryAuth = {
-                    scope.launch {
-                        val r = container.geckoRuntimeHolder.ensureAuthenticated(forceRefresh = true)
-                        if (r.isSuccess) {
-                            container.webTabManager.initializeAndLoadAfterAuth()
-                        }
-                    }
-                },
-                onStartEngine = { EngineService.start(context) },
-            )
-
-            WebTabStrip(
-                tabs = tabSnapshot.tabs,
-                activeTabId = tabSnapshot.activeTabId,
-                onSelectTab = { container.webTabManager.selectTab(it) },
-                onCloseTab = { container.webTabManager.closeTab(it) },
-                onNewTab = { container.webTabManager.createTab() },
-                onReload = { container.webTabManager.reloadActiveTab() },
-                onCopyUrl = {
-                    val url = container.webTabManager.activeTabUrl()
-                    if (!url.isNullOrBlank()) {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("Pi-Web URL", url))
-                        Toast.makeText(context, "已复制 URL", Toast.LENGTH_SHORT).show()
-                    }
-                },
-            )
-
             if (isReadyForWeb) {
                 val activeUi = tabSnapshot.activeTab
                 PiGeckoTabView(
@@ -272,6 +233,22 @@ fun WorkspaceScreen(
                     modifier = Modifier.weight(1f),
                 )
             } else {
+                EngineWakeupBanner(
+                    visible = true,
+                    enginePhase = engineStatus.phase,
+                    engineDetail = engineStatus.detail,
+                    authState = authState,
+                    onRetryAuth = {
+                        scope.launch {
+                            val r = container.geckoRuntimeHolder.ensureAuthenticated(forceRefresh = true)
+                            if (r.isSuccess) {
+                                container.webTabManager.initializeAndLoadAfterAuth()
+                            }
+                        }
+                    },
+                    onStartEngine = { EngineService.start(context) },
+                )
+
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -287,14 +264,15 @@ fun WorkspaceScreen(
                             Text(
                                 text = "正在准备 Pi-Web 本地工作区",
                                 style = MaterialTheme.typography.titleMedium,
+                                color = PiWebPalette.Text,
                             )
                             Text(
                                 text = "引擎：${engineStatus.phase} · ${engineStatus.detail}\n鉴权：$authState",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = PiWebPalette.TextMuted,
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = { EngineService.restart(context) }) {
+                                OutlinedButton(onClick = { EngineService.restart(context) }) {
                                     Text("重启引擎")
                                 }
                                 Button(
@@ -313,13 +291,15 @@ fun WorkspaceScreen(
                             }
                             if (recentLogs.isNotEmpty()) {
                                 Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    shape = RoundedCornerShape(8.dp),
+                                    color = PiWebPalette.BgPanel,
+                                    border = BorderStroke(1.dp, PiWebPalette.Border),
+                                    shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Text(
                                         text = recentLogs.takeLast(10).joinToString("\n"),
                                         style = MaterialTheme.typography.bodySmall,
+                                        color = PiWebPalette.TextMuted,
                                         modifier = Modifier.padding(10.dp),
                                     )
                                 }
@@ -331,138 +311,160 @@ fun WorkspaceScreen(
         }
     }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = {
-            if (!supportsSplitScreen) {
-                NavigationBar {
-                    NavigationBarItem(
-                        selected = currentSection == WorkspaceSection.WEB,
-                        onClick = { currentSection = WorkspaceSection.WEB },
-                        icon = { Icon(Icons.Default.Language, contentDescription = "Pi-Web") },
-                        label = { Text("Pi-Web (${tabSnapshot.tabs.size.coerceAtLeast(1)})") },
-                    )
-                    NavigationBarItem(
-                        selected = currentSection == WorkspaceSection.TERMINAL,
-                        onClick = { currentSection = WorkspaceSection.TERMINAL },
-                        icon = { Icon(Icons.Default.Terminal, contentDescription = "终端") },
-                        label = { Text("终端") },
-                    )
-                    NavigationBarItem(
-                        selected = currentSection == WorkspaceSection.SETTINGS,
-                        onClick = { currentSection = WorkspaceSection.SETTINGS },
-                        icon = { Icon(Icons.Default.Settings, contentDescription = "文件/设置") },
-                        label = { Text("文件/设置") },
-                    )
-                }
-            }
-        },
-    ) { innerPadding ->
-        Row(
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(PiWebPalette.Bg),
+    ) {
+        // Layer 0: Borderless full-screen content (status/nav bars padded cleanly, zero top/bottom app chrome)
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .statusBarsPadding()
+                .navigationBarsPadding(),
         ) {
-            if (supportsSplitScreen) {
-                NavigationRail {
-                    NavigationRailItem(
-                        selected = currentSection == WorkspaceSection.SPLIT,
-                        onClick = { currentSection = WorkspaceSection.SPLIT },
-                        icon = { Icon(Icons.Default.ViewSidebar, contentDescription = "分屏") },
-                        label = { Text("分屏") },
-                    )
-                    NavigationRailItem(
-                        selected = currentSection == WorkspaceSection.WEB,
-                        onClick = { currentSection = WorkspaceSection.WEB },
-                        icon = { Icon(Icons.Default.Language, contentDescription = "Pi-Web") },
-                        label = { Text("Web") },
-                    )
-                    NavigationRailItem(
-                        selected = currentSection == WorkspaceSection.TERMINAL,
-                        onClick = { currentSection = WorkspaceSection.TERMINAL },
-                        icon = { Icon(Icons.Default.Terminal, contentDescription = "终端") },
-                        label = { Text("终端") },
-                    )
-                    NavigationRailItem(
-                        selected = currentSection == WorkspaceSection.SETTINGS,
-                        onClick = { currentSection = WorkspaceSection.SETTINGS },
-                        icon = { Icon(Icons.Default.Settings, contentDescription = "设置") },
-                        label = { Text("设置") },
-                    )
-                }
-            }
+            when (currentSection) {
+                WorkspaceSection.SPLIT -> {
+                    val density = LocalDensity.current
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val totalWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            webPaneContent(Modifier.weight(splitRatio))
 
-            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                when (currentSection) {
-                    WorkspaceSection.SPLIT -> {
-                        val density = LocalDensity.current
-                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                            val totalWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-                            Row(modifier = Modifier.fillMaxSize()) {
-                                webPaneContent(Modifier.weight(splitRatio))
-
-                                // Draggable vertical splitter between Pi-Web (left) and Native Terminal (right)
+                            // Subtle modern-white draggable vertical splitter
+                            Box(
+                                modifier = Modifier
+                                    .width(10.dp)
+                                    .fillMaxHeight()
+                                    .background(PiWebPalette.BgPanel)
+                                    .pointerInput(totalWidthPx) {
+                                        detectHorizontalDragGestures { change, dragAmount ->
+                                            change.consume()
+                                            val deltaRatio = dragAmount / totalWidthPx
+                                            splitRatio = (splitRatio + deltaRatio).coerceIn(0.25f, 0.75f)
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
                                 Box(
                                     modifier = Modifier
-                                        .width(12.dp)
-                                        .fillMaxHeight()
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                                        .pointerInput(totalWidthPx) {
-                                            detectHorizontalDragGestures { change, dragAmount ->
-                                                change.consume()
-                                                val deltaRatio = dragAmount / totalWidthPx
-                                                splitRatio = (splitRatio + deltaRatio).coerceIn(0.25f, 0.75f)
-                                            }
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(4.dp)
-                                            .height(44.dp)
-                                            .background(
-                                                color = MaterialTheme.colorScheme.outline,
-                                                shape = RoundedCornerShape(2.dp),
-                                            ),
-                                    )
-                                }
-
-                                TerminalScreen(
-                                    container = container,
-                                    modifier = Modifier.weight(1f - splitRatio),
+                                        .width(3.dp)
+                                        .height(40.dp)
+                                        .background(
+                                            color = PiWebPalette.BorderStrong,
+                                            shape = RoundedCornerShape(2.dp),
+                                        ),
                                 )
                             }
+
+                            TerminalScreen(
+                                container = container,
+                                modifier = Modifier.weight(1f - splitRatio),
+                            )
                         }
                     }
+                }
 
-                    WorkspaceSection.WEB -> {
-                        webPaneContent(Modifier.fillMaxSize())
-                    }
+                WorkspaceSection.WEB -> {
+                    webPaneContent(Modifier.fillMaxSize())
+                }
 
-                    WorkspaceSection.TERMINAL -> {
-                        TerminalScreen(
-                            container = container,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
+                WorkspaceSection.TERMINAL -> {
+                    TerminalScreen(
+                        container = container,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
 
-                    WorkspaceSection.SETTINGS -> {
-                        SettingsScreen(
-                            container = container,
-                            openKeepAliveInitially = openKeepAliveDirectly,
-                            onBackToWeb = {
-                                openKeepAliveDirectly = false
-                                currentSection = if (supportsSplitScreen) {
-                                    WorkspaceSection.SPLIT
-                                } else {
-                                    WorkspaceSection.WEB
-                                }
-                            },
-                        )
-                    }
+                WorkspaceSection.SETTINGS -> {
+                    SettingsScreen(
+                        container = container,
+                        openKeepAliveInitially = openKeepAliveDirectly,
+                        onBackToWeb = {
+                            openKeepAliveDirectly = false
+                            currentSection = if (supportsSplitScreen) {
+                                WorkspaceSection.SPLIT
+                            } else {
+                                WorkspaceSection.WEB
+                            }
+                        },
+                    )
                 }
             }
         }
+
+        // Layer 1: Snackbar host lifted slightly above the bottom-right floating controls
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 54.dp, start = 12.dp, end = 12.dp)
+                .zIndex(40f),
+        )
+
+        // Layer 2: Crash-isolated bottom-right floating dual controls & menus
+        FloatingWorkspaceControlsOverlay(
+            expandedPanel = expandedPanel,
+            onChangePanel = { expandedPanel = it },
+            currentSection = currentSection,
+            supportsSplitScreen = supportsSplitScreen,
+            tabs = tabSnapshot.tabs,
+            activeTabId = tabSnapshot.activeTabId,
+            onSelectSection = { section ->
+                if (section != WorkspaceSection.SETTINGS) {
+                    openKeepAliveDirectly = false
+                }
+                currentSection = section
+            },
+            onSelectTab = { tabId ->
+                container.webTabManager.selectTab(tabId)
+                if (currentSection == WorkspaceSection.TERMINAL || currentSection == WorkspaceSection.SETTINGS) {
+                    currentSection = if (supportsSplitScreen) WorkspaceSection.SPLIT else WorkspaceSection.WEB
+                }
+            },
+            onRenameTab = { tabId, newName ->
+                container.webTabManager.renameTab(tabId, newName)
+            },
+            onCloseTab = { tabId ->
+                container.webTabManager.closeTab(tabId)
+            },
+            onNewTab = {
+                container.webTabManager.createTab()
+                if (currentSection != WorkspaceSection.SPLIT) {
+                    currentSection = WorkspaceSection.WEB
+                }
+            },
+            onReload = {
+                if (isReadyForWeb) {
+                    container.webTabManager.reloadActiveTab()
+                    if (currentSection == WorkspaceSection.TERMINAL || currentSection == WorkspaceSection.SETTINGS) {
+                        currentSection = if (supportsSplitScreen) WorkspaceSection.SPLIT else WorkspaceSection.WEB
+                    }
+                } else {
+                    scope.launch {
+                        val r = container.geckoRuntimeHolder.ensureAuthenticated(forceRefresh = true)
+                        if (r.isSuccess) {
+                            container.webTabManager.initializeAndLoadAfterAuth()
+                        }
+                    }
+                }
+            },
+            onCopyUrl = {
+                val url = container.webTabManager.activeTabUrl()
+                if (!url.isNullOrBlank()) {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("Pi-Web URL", url))
+                    Toast.makeText(context, "已复制链接", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "当前无可用链接", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onRestartEngine = {
+                EngineService.restart(context)
+                Toast.makeText(context, "正在重启 Pi-Web 引擎...", Toast.LENGTH_SHORT).show()
+            },
+        )
     }
 }
 
@@ -477,14 +479,15 @@ private fun EngineWakeupBanner(
 ) {
     AnimatedVisibility(visible = visible) {
         Surface(
-            color = MaterialTheme.colorScheme.secondaryContainer,
+            color = PiWebPalette.BgPanel,
+            border = BorderStroke(1.dp, PiWebPalette.Border),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -504,12 +507,13 @@ private fun EngineWakeupBanner(
                         Text(
                             text = statusText,
                             style = MaterialTheme.typography.labelMedium,
+                            color = PiWebPalette.Text,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                     if (authState is WebAuthState.Failed) {
-                        Button(onClick = onRetryAuth) {
+                        OutlinedButton(onClick = onRetryAuth) {
                             Text("重试")
                         }
                     } else if (enginePhase == EnginePhase.STOPPED || enginePhase == EnginePhase.ERROR) {
@@ -522,75 +526,12 @@ private fun EngineWakeupBanner(
                     enginePhase == EnginePhase.RECOVERING ||
                     authState is WebAuthState.Authenticating
                 ) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun WebTabStrip(
-    tabs: List<WebTabUiState>,
-    activeTabId: String?,
-    onSelectTab: (String) -> Unit,
-    onCloseTab: (String) -> Unit,
-    onNewTab: () -> Unit,
-    onReload: () -> Unit,
-    onCopyUrl: () -> Unit,
-) {
-    Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                tabs.forEachIndexed { index, tab ->
-                    val selected = tab.id == activeTabId
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onSelectTab(tab.id) },
-                        label = {
-                            Text(
-                                text = tab.title.ifBlank { "Tab ${index + 1}" },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        trailingIcon = {
-                            IconButton(
-                                onClick = { onCloseTab(tab.id) },
-                                modifier = Modifier.size(18.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "关闭标签页",
-                                    modifier = Modifier.size(14.dp),
-                                )
-                            }
-                        },
+                    LinearProgressIndicator(
+                        color = PiWebPalette.Accent,
+                        trackColor = PiWebPalette.Border,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
-            }
-
-            Spacer(modifier = Modifier.width(4.dp))
-            IconButton(onClick = onNewTab, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Default.Add, contentDescription = "新建标签页")
-            }
-            IconButton(onClick = onReload, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Default.Refresh, contentDescription = "刷新")
-            }
-            IconButton(onClick = onCopyUrl, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Default.ContentCopy, contentDescription = "复制 URL")
             }
         }
     }

@@ -11,14 +11,15 @@ package com.piwebmobile
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +30,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.piwebmobile.app.PiWebMobileApp
 import com.piwebmobile.engine.EngineService
+import com.piwebmobile.ui.theme.PiWebMobileTheme
 import com.piwebmobile.ui.wizard.BootWizardScreen
 import com.piwebmobile.ui.workspace.WorkspaceScreen
 import kotlinx.coroutines.launch
@@ -40,7 +42,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+        )
         requestNotificationPermissionIfNeeded()
 
         val container = (application as PiWebMobileApp).container
@@ -61,7 +66,7 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            MaterialTheme {
+            PiWebMobileTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     var inWorkspace by rememberSaveable { mutableStateOf(rootfsReadyOnBoot) }
                     if (inWorkspace) {

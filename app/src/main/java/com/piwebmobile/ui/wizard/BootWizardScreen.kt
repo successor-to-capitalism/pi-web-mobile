@@ -28,7 +28,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +53,9 @@ import com.piwebmobile.engine.EnginePhase
 import com.piwebmobile.engine.EngineService
 import com.piwebmobile.engine.EngineStateHolder
 import com.piwebmobile.engine.RootfsInstallState
+import com.piwebmobile.ui.theme.PiWebPalette
+import com.piwebmobile.ui.theme.piWebCardBorder
+import com.piwebmobile.ui.theme.piWebCardColors
 import kotlinx.coroutines.launch
 
 @Composable
@@ -110,7 +112,7 @@ fun BootWizardScreen(
         }
     }
 
-    Scaffold { innerPadding ->
+    Scaffold(containerColor = PiWebPalette.Bg) { innerPadding ->
         SelectionContainer {
             Column(
                 modifier = Modifier
@@ -126,7 +128,11 @@ fun BootWizardScreen(
                 )
 
                 // 1. Environment Check Card
-                Card(modifier = Modifier.fillMaxWidth()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = piWebCardColors(),
+                    border = piWebCardBorder(),
+                ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("1. 运行环境检查", style = MaterialTheme.typography.titleMedium)
                         Text("架构支持：${if (isArm64) "arm64-v8a (OK)" else "不支持 (${Build.SUPPORTED_ABIS.joinToString()})"}")
@@ -139,7 +145,11 @@ fun BootWizardScreen(
                 }
 
                 // 2. Rootfs Acquisition Card
-                Card(modifier = Modifier.fillMaxWidth()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = piWebCardColors(),
+                    border = piWebCardBorder(),
+                ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("2. 获取 Debian Bookworm ARM64 Rootfs", style = MaterialTheme.typography.titleMedium)
                         DisableSelection {
@@ -195,7 +205,8 @@ fun BootWizardScreen(
                 // 3. Engine & Auth Verification Card
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    colors = piWebCardColors(PiWebPalette.BgSubtle),
+                    border = piWebCardBorder(),
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("3. 底座引擎与 PI_WEB_PASSWORD 鉴权状态", style = MaterialTheme.typography.titleMedium)
@@ -250,7 +261,11 @@ fun BootWizardScreen(
                 }
 
                 // 4. Recent Engine Logs
-                Card(modifier = Modifier.fillMaxWidth()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = piWebCardColors(),
+                    border = piWebCardBorder(),
+                ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         val displayLogs = if (recentLogs.isEmpty()) {
                             "(暂无日志)"

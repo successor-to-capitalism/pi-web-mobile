@@ -68,6 +68,9 @@ import com.piwebmobile.engine.EngineStateHolder
 import com.piwebmobile.engine.RootAuditState
 import com.piwebmobile.engine.RootfsInstallState
 import com.piwebmobile.storage.WorkspaceEntryInfo
+import com.piwebmobile.ui.theme.PiWebPalette
+import com.piwebmobile.ui.theme.piWebCardBorder
+import com.piwebmobile.ui.theme.piWebCardColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -294,7 +297,8 @@ fun SettingsScreen(
         if (busyMessage != null) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                colors = piWebCardColors(PiWebPalette.BgPanel),
+                border = piWebCardBorder(),
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(busyMessage!!, style = MaterialTheme.typography.bodyMedium)
@@ -308,11 +312,11 @@ fun SettingsScreen(
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(
-                containerColor = if (hasRootRisk) {
-                    MaterialTheme.colorScheme.errorContainer
-                } else {
-                    MaterialTheme.colorScheme.primaryContainer
-                },
+                containerColor = if (hasRootRisk) PiWebPalette.DangerBg else PiWebPalette.Bg,
+                contentColor = if (hasRootRisk) PiWebPalette.Danger else PiWebPalette.Text,
+            ),
+            border = piWebCardBorder(
+                if (hasRootRisk) PiWebPalette.DangerBorder else PiWebPalette.Border,
             ),
         ) {
             Column(
@@ -348,7 +352,11 @@ fun SettingsScreen(
         }
 
         // 2. Private Workspace File Bridge (Zero MANAGE_EXTERNAL_STORAGE)
-        Card(modifier = Modifier.fillMaxWidth()) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = piWebCardColors(),
+            border = piWebCardBorder(),
+        ) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -481,7 +489,11 @@ fun SettingsScreen(
         }
 
         // 3. Pi-Agent Config & Session Backup/Restore
-        Card(modifier = Modifier.fillMaxWidth()) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = piWebCardColors(),
+            border = piWebCardBorder(),
+        ) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -526,7 +538,11 @@ fun SettingsScreen(
         }
 
         // 4. Network Proxy Configuration
-        Card(modifier = Modifier.fillMaxWidth()) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = piWebCardColors(),
+            border = piWebCardBorder(),
+        ) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -593,7 +609,11 @@ fun SettingsScreen(
         }
 
         // 5. Engine Control, Pi-Web Upgrade & Rootfs Atomic Update
-        Card(modifier = Modifier.fillMaxWidth()) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = piWebCardColors(),
+            border = piWebCardBorder(),
+        ) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -717,7 +737,7 @@ fun SettingsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(64.dp))
         }
     }
 

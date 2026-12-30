@@ -2,8 +2,10 @@
  * Multi-tab [GeckoSession] pool bound to the single shared [GeckoRuntime].
  *
  * All sessions share the default non-isolated context (`contextId = null`, `usePrivateMode = false`)
- * so `SharedWorker` event streams and `pi_web_session_http` cookies are shared across tabs.
- * Inactive tabs stay alive unless `TRIM_MEMORY_RUNNING_CRITICAL` triggers LRU hibernation.
+ * so `SharedWorker` event streams and session cookies are shared across tabs.
+ * Tracks each tab's live user last-sentence snippet (first 10 chars, strictly user messages via
+ * `nativeMessagingFromContent`) separately from optional user-defined `customName` (max 10 chars),
+ * and persists both across app restarts.
  */
 package com.piwebmobile.browser
 
@@ -26,30 +28,65 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebResponse
+
+const val MAX_TAB_LABEL_CHARS = 10
+
+/**
+ * Truncates text cleanly by Unicode code points (preventing split emoji/CJK surrogate pairs)
+ * to at most [maxCodePoints] characters after collapsing whitespace.
+ */
+fun trimTabLabel(raw: String, maxCodePoints: Int = MAX_TAB_LABEL_CHARS): String {
+    val normalized = raw.replace(Regex("\\s+"), " ").trim()
+    if (normalized.isEmpty()) return ""
+    var codePoints = 0
+    var index = 0
+    while (index < normalized.length && codePoints < maxCodePoints) {
+        index += Character.charCount(normalized.codePointAt(index))
+        codePoints++
+    }
+    return normalized.substring(0, index).trim()
+}
 
 @Serializable
 data class PersistedTabRecord(
     val id: String,
     val url: String,
     val title: String = "Pi-Web",
+    val customName: String? = null,
+    val lastUserSentence: String = "",
 )
 
 data class WebTabUiState(
     val id: String,
     val url: String,
     val title: String,
+    val customName: String? = null,
+    val lastUserSentence: String = "",
     val progress: Int = 0,
     val isLoading: Boolean = false,
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false,
     val isHibernated: Boolean = false,
     val isCrashed: Boolean = false,
-)
+) {
+    /**
+     * Single-line menu display label:
+     * 1. User's explicit rename (`customName`, <= 10 chars) always wins until cleared.
+     * 2. Otherwise live first 10 chars of the user's latest message in this session.
+     * 3. Fallback for brand-new empty sessions.
+     */
+    val displayLabel: String
+        get() = customName?.takeIf { it.isNotBlank() }
+            ?: lastUserSentence.takeIf { it.isNotBlank() }
+            ?: "新会话"
+}
 
 data class TabPoolSnapshot(
     val tabs: List<WebTabUiState> = emptyList(),
@@ -63,6 +100,8 @@ private class ManagedTab(
     val id: String,
     var url: String,
     var title: String,
+    var customName: String? = null,
+    var lastUserSentence: String = "",
     var session: GeckoSession?,
     var progress: Int = 0,
     var isLoading: Boolean = false,
@@ -76,6 +115,8 @@ private class ManagedTab(
         id = id,
         url = url,
         title = title.ifBlank { "Pi-Web" },
+        customName = customName,
+        lastUserSentence = lastUserSentence,
         progress = progress,
         isLoading = isLoading,
         canGoBack = canGoBack,
@@ -90,11 +131,12 @@ private class ManagedTab(
  *
  * Key design choices from the v2.0 blueprint:
  * - Every GeckoSession uses the same default non-isolated context (contextId = null,
- *   usePrivateMode = false) so all tabs share the `pi_web_session_http` cookie and
- *   Pi-Web's `SharedWorker` event hub.
+ *   usePrivateMode = false) so all tabs share the session cookie and Pi-Web's SharedWorker hub.
  * - Full-performance policy: switching tabs never destroys inactive sessions;
  *   only `TRIM_MEMORY_RUNNING_CRITICAL` hibernates LRU inactive tabs and restores
  *   their URL on revisit.
+ * - Each GeckoSession binds a per-session `piTabBridge` WebExtension MessageDelegate so
+ *   `content.js` reports the user's latest sentence snippet directly to the owning tab.
  */
 class WebTabManager(
     private val runtimeHolder: GeckoRuntimeHolder,
@@ -122,6 +164,17 @@ class WebTabManager(
         scope.launch {
             runtimeHolder.authRefreshedEvents.collect {
                 mainHandler.post { reloadOpenTabs() }
+            }
+        }
+        scope.launch {
+            runtimeHolder.installedExtension.collect { ext ->
+                if (ext != null) {
+                    mainHandler.post {
+                        tabs.forEach { tab ->
+                            tab.session?.let { attachTabBridgeDelegate(tab, it, ext) }
+                        }
+                    }
+                }
             }
         }
     }
@@ -154,6 +207,8 @@ class WebTabManager(
                                 id = UUID.randomUUID().toString(),
                                 url = GeckoRuntimeHolder.DEFAULT_PI_WEB_URL,
                                 title = "Pi-Web",
+                                customName = null,
+                                lastUserSentence = "",
                                 select = true,
                                 loadImmediately = true,
                             )
@@ -163,6 +218,8 @@ class WebTabManager(
                                     id = rec.id,
                                     url = rec.url,
                                     title = rec.title,
+                                    customName = rec.customName?.let { trimTabLabel(it) }?.ifEmpty { null },
+                                    lastUserSentence = trimTabLabel(rec.lastUserSentence),
                                     select = false,
                                     loadImmediately = true,
                                 )
@@ -197,6 +254,8 @@ class WebTabManager(
                 id = id,
                 url = url,
                 title = title,
+                customName = null,
+                lastUserSentence = "",
                 select = select,
                 loadImmediately = true,
             )
@@ -227,6 +286,20 @@ class WebTabManager(
         }
     }
 
+    /**
+     * Renames a tab. Non-blank text (capped at 10 chars) locks the tab label until the next rename.
+     * Blank/empty text clears `customName` so the tab immediately reverts to displaying the
+     * live first 10 chars of the user's latest sentence in that session.
+     */
+    fun renameTab(tabId: String, rawName: String) {
+        val cleaned = trimTabLabel(rawName, MAX_TAB_LABEL_CHARS)
+        runOnMain {
+            val target = tabs.firstOrNull { it.id == tabId } ?: return@runOnMain
+            target.customName = cleaned.ifEmpty { null }
+            emitSnapshotAndPersist()
+        }
+    }
+
     fun closeTab(tabId: String) {
         runOnMain {
             val index = tabs.indexOfFirst { it.id == tabId }
@@ -240,6 +313,8 @@ class WebTabManager(
                     id = UUID.randomUUID().toString(),
                     url = GeckoRuntimeHolder.DEFAULT_PI_WEB_URL,
                     title = "Pi-Web",
+                    customName = null,
+                    lastUserSentence = "",
                     select = true,
                     loadImmediately = true,
                 )
@@ -308,7 +383,7 @@ class WebTabManager(
             if (inactiveCandidates.isEmpty()) return@runOnMain
             val toHibernateCount = ((inactiveCandidates.size + 1) / 2).coerceAtLeast(1)
             inactiveCandidates.take(toHibernateCount).forEach { tab ->
-                logStore.appendHostLog("Memory critical (level=$level): hibernating LRU tab '${tab.title}'")
+                logStore.appendHostLog("Memory critical (level=$level): hibernating LRU tab '${tab.toUiState().displayLabel}'")
                 runCatching { tab.session?.close() }
                 tab.session = null
                 tab.isHibernated = true
@@ -322,6 +397,8 @@ class WebTabManager(
         id: String,
         url: String,
         title: String,
+        customName: String?,
+        lastUserSentence: String,
         select: Boolean,
         loadImmediately: Boolean,
         existingSession: GeckoSession? = null,
@@ -330,6 +407,8 @@ class WebTabManager(
             id = id,
             url = url,
             title = title,
+            customName = customName,
+            lastUserSentence = lastUserSentence,
             session = existingSession,
         )
         tabs.add(tab)
@@ -359,7 +438,7 @@ class WebTabManager(
         if (!session.isOpen) {
             session.open(runtime)
         }
-        // Keep open tabs active so concurrent SharedWorker streams continue running
+        // Keep open tabs active so concurrent SharedWorker streams & user-sentence bridge stay live
         session.setActive(true)
         if (loadUrl && tab.url.isNotBlank()) {
             session.loadUri(tab.url)
@@ -376,8 +455,50 @@ class WebTabManager(
         return GeckoSession(settings)
     }
 
+    private fun attachTabBridgeDelegate(
+        tab: ManagedTab,
+        session: GeckoSession,
+        extension: WebExtension,
+    ) {
+        val delegate = object : WebExtension.MessageDelegate {
+            override fun onMessage(
+                nativeApp: String,
+                message: Any,
+                sender: WebExtension.MessageSender,
+            ): GeckoResult<Any>? {
+                val payload = message as? JSONObject ?: return null
+                if (payload.optString("type") == "userLastSentence") {
+                    val snippet = trimTabLabel(payload.optString("text", ""), MAX_TAB_LABEL_CHARS)
+                    val reportedUrl = payload.optString("url", "")
+                    var changed = false
+                    if (tab.lastUserSentence != snippet) {
+                        tab.lastUserSentence = snippet
+                        changed = true
+                    }
+                    if (reportedUrl.startsWith(GeckoRuntimeHolder.PI_WEB_ORIGIN) && tab.url != reportedUrl) {
+                        tab.url = reportedUrl
+                        changed = true
+                    }
+                    if (changed) {
+                        emitSnapshotAndPersist()
+                    }
+                }
+                return null
+            }
+        }
+        session.webExtensionController.setMessageDelegate(
+            extension,
+            delegate,
+            GeckoRuntimeHolder.TAB_BRIDGE_APP_ID,
+        )
+    }
+
     private fun attachDelegates(tab: ManagedTab, session: GeckoSession) {
         session.promptDelegate = promptController
+
+        runtimeHolder.installedExtension.value?.let { ext ->
+            attachTabBridgeDelegate(tab, session, ext)
+        }
 
         session.navigationDelegate = object : GeckoSession.NavigationDelegate {
             override fun onLocationChange(
@@ -427,6 +548,8 @@ class WebTabManager(
                     id = childId,
                     url = initialUrl,
                     title = "Pi-Web",
+                    customName = null,
+                    lastUserSentence = "",
                     select = true,
                     loadImmediately = false,
                     existingSession = childSession,
@@ -453,7 +576,7 @@ class WebTabManager(
             }
 
             override fun onCrash(session: GeckoSession) {
-                logStore.appendHostLog("GeckoSession crashed on tab '${tab.title}'; recovering...")
+                logStore.appendHostLog("GeckoSession crashed on tab '${tab.toUiState().displayLabel}'; recovering...")
                 tab.isCrashed = true
                 tab.isLoading = false
                 if (tab.id == activeTabId) {
@@ -467,7 +590,7 @@ class WebTabManager(
             }
 
             override fun onKill(session: GeckoSession) {
-                logStore.appendHostLog("GeckoSession content process killed on tab '${tab.title}'")
+                logStore.appendHostLog("GeckoSession content process killed on tab '${tab.toUiState().displayLabel}'")
                 tab.isCrashed = true
                 tab.isLoading = false
                 if (tab.id == activeTabId) {
@@ -532,7 +655,15 @@ class WebTabManager(
 
     private fun emitSnapshotAndPersist() {
         emitSnapshot()
-        val persisted = tabs.map { PersistedTabRecord(id = it.id, url = it.url, title = it.title) }
+        val persisted = tabs.map {
+            PersistedTabRecord(
+                id = it.id,
+                url = it.url,
+                title = it.title,
+                customName = it.customName,
+                lastUserSentence = it.lastUserSentence,
+            )
+        }
         val activeId = activeTabId
         scope.launch {
             val encoded = json.encodeToString(persisted)

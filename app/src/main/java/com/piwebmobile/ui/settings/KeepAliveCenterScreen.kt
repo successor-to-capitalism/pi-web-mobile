@@ -57,6 +57,9 @@ import androidx.compose.ui.unit.dp
 import com.piwebmobile.app.AppContainer
 import com.piwebmobile.engine.OneTimeRootApplyResult
 import com.piwebmobile.engine.RootAuditState
+import com.piwebmobile.ui.theme.PiWebPalette
+import com.piwebmobile.ui.theme.piWebCardBorder
+import com.piwebmobile.ui.theme.piWebCardColors
 import kotlinx.coroutines.launch
 
 /**
@@ -100,20 +103,23 @@ fun KeepAliveCenterScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回设置")
+        Surface(color = PiWebPalette.Bg, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回设置")
+                    }
+                    Text(
+                        text = "保活中心（路径 A / B 融合）",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
                 }
-                Text(
-                    text = "保活中心（路径 A / B 融合）",
-                    style = MaterialTheme.typography.titleMedium,
-                )
+                HorizontalDivider(color = PiWebPalette.Border)
             }
         }
 
@@ -130,14 +136,19 @@ fun KeepAliveCenterScreen(
             // 1. Persistent Root Risk Traffic Light Card
             val isDanger = rootAudit.state == RootAuditState.PERSISTENT_ROOT_DETECTED
             val auditContainerColor = when (rootAudit.state) {
-                RootAuditState.PERSISTENT_ROOT_DETECTED -> MaterialTheme.colorScheme.errorContainer
-                RootAuditState.SAFE_NO_ROOT -> MaterialTheme.colorScheme.primaryContainer
-                RootAuditState.UNCHECKED -> MaterialTheme.colorScheme.surfaceVariant
+                RootAuditState.PERSISTENT_ROOT_DETECTED -> PiWebPalette.DangerBg
+                RootAuditState.SAFE_NO_ROOT -> PiWebPalette.SuccessBg
+                RootAuditState.UNCHECKED -> PiWebPalette.BgPanel
             }
             val auditContentColor = when (rootAudit.state) {
-                RootAuditState.PERSISTENT_ROOT_DETECTED -> MaterialTheme.colorScheme.onErrorContainer
-                RootAuditState.SAFE_NO_ROOT -> MaterialTheme.colorScheme.onPrimaryContainer
-                RootAuditState.UNCHECKED -> MaterialTheme.colorScheme.onSurfaceVariant
+                RootAuditState.PERSISTENT_ROOT_DETECTED -> PiWebPalette.Danger
+                RootAuditState.SAFE_NO_ROOT -> PiWebPalette.Success
+                RootAuditState.UNCHECKED -> PiWebPalette.Text
+            }
+            val auditBorderColor = when (rootAudit.state) {
+                RootAuditState.PERSISTENT_ROOT_DETECTED -> PiWebPalette.DangerBorder
+                RootAuditState.SAFE_NO_ROOT -> PiWebPalette.SuccessBorder
+                RootAuditState.UNCHECKED -> PiWebPalette.Border
             }
 
             Card(
@@ -146,6 +157,7 @@ fun KeepAliveCenterScreen(
                     containerColor = auditContainerColor,
                     contentColor = auditContentColor,
                 ),
+                border = piWebCardBorder(auditBorderColor),
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -199,7 +211,11 @@ fun KeepAliveCenterScreen(
             }
 
             // 2. Base Non-Root Keep-Alive Layer
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = piWebCardColors(),
+                border = piWebCardBorder(),
+            ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -288,7 +304,11 @@ fun KeepAliveCenterScreen(
             }
 
             // 3. Path A: Recommended Default (Zero su)
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = piWebCardColors(),
+                border = piWebCardBorder(),
+            ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -299,7 +319,8 @@ fun KeepAliveCenterScreen(
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        color = PiWebPalette.BgPanel,
+                        border = piWebCardBorder(),
                         shape = MaterialTheme.shapes.small,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -332,7 +353,8 @@ fun KeepAliveCenterScreen(
             // 4. Path B: Optional One-Time su (Revoke Immediately)
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                colors = piWebCardColors(PiWebPalette.BgSubtle),
+                border = piWebCardBorder(),
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -359,7 +381,7 @@ fun KeepAliveCenterScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(64.dp))
             }
         }
     }

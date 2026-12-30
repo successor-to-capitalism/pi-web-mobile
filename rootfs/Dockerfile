@@ -1,4 +1,8 @@
 # syntax=docker/dockerfile:1
+# Builds the preconfigured ARM64 Debian Bookworm rootfs for Pi-Web Mobile:
+# - Official deb.debian.org base CLI tools (git, python3, ripgrep, fd, jq, openssh, etc.)
+# - Prebuilt official Node.js 22.x linux-arm64 binary + global `@agegr/pi-web`
+# - Container boot entrypoint `/usr/local/bin/pi-mobile-boot.sh`
 FROM --platform=linux/arm64 debian:bookworm-slim
 
 ARG NODE_VERSION=22.24.0

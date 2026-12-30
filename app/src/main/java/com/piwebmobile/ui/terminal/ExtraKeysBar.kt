@@ -1,3 +1,7 @@
+/**
+ * Two-row mobile terminal extra keys toolbar (`ESC`, `TAB`, `CTRL`, `ALT`, `-`, `/`, `|`,
+ * `HOME`, `END`, arrow keys, `PGUP`, `PGDN`) with single-shot/locked modifiers and long-press repeat.
+ */
 package com.piwebmobile.ui.terminal
 
 import android.view.KeyEvent

@@ -1,3 +1,10 @@
+/**
+ * Private workspace SAF file-exchange bridge (zero `MANAGE_EXTERNAL_STORAGE`).
+ *
+ * Supports SAF import (files, zip/tar.gz with Zip-Slip protection, recursive folders),
+ * SAF/Downloads export (ZIP, tar.gz, single files), and `~/.pi/agent` backup/restore
+ * with optional credential exclusion.
+ */
 package com.piwebmobile.storage
 
 import android.content.ContentValues

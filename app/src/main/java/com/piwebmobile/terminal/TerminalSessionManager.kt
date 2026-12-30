@@ -1,3 +1,10 @@
+/**
+ * Manages the permanent read-only `Engine Logs` tab and unbounded independent PRoot Debian
+ * Bash sessions (`/workspace`), decoupled from [EngineService] and `pi-web` lifecycle.
+ *
+ * Handles PTY session spawning via Termux [TerminalSession], modifier key states (`CTRL`/`ALT`),
+ * pinch font scaling, clipboard copy/paste, and `kill(-pgid)` cleanup on tab close.
+ */
 package com.piwebmobile.terminal
 
 import android.content.ClipData

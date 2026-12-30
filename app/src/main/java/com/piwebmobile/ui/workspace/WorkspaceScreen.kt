@@ -1,3 +1,8 @@
+/**
+ * Main workspace shell coordinating the GeckoView multi-tab Pi-Web workspace, native terminal,
+ * settings/file bridge, adaptive split-screen (landscape/tablet draggable divider),
+ * live engine/auth diagnostics when warming up, and back-button handling.
+ */
 package com.piwebmobile.ui.workspace
 
 import android.app.Activity

@@ -1,3 +1,9 @@
+/**
+ * Thread-safe bounded ring buffer for engine PTY output and host diagnostic logs.
+ *
+ * Automatically redacts `PI_WEB_PASSWORD` via [AuthSecretManager.redact] before storing lines
+ * or broadcasting raw ANSI byte chunks to the read-only `Engine Logs` terminal tab.
+ */
 package com.piwebmobile.engine
 
 import java.nio.charset.StandardCharsets

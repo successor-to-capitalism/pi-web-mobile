@@ -1,3 +1,7 @@
+/**
+ * Jetpack DataStore persistence layer for app settings, proxy config, Rootfs metadata,
+ * persisted GeckoView tabs, and Path B one-time `su` usage tracking.
+ */
 package com.piwebmobile.data
 
 import android.content.Context

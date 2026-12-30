@@ -1,3 +1,12 @@
+/**
+ * Pure-PRoot wrapper around `io.github.emerladd:pdn-engine:1.3.0` (no `chdn` / no `chroot`).
+ *
+ * Key responsibilities:
+ * - Binds `/workspace` -> `filesDir/workspace` and `/root/.pi/agent` -> `filesDir/pi-agent`.
+ * - Probes seccomp BPF acceleration once (`seccompWorks`) and falls back to `PROOT_NO_SECCOMP=1`
+ *   only when the device kernel fails/stalls; enforces `UV_USE_IO_URING=0` for Node 22 stability.
+ * - Injects `PI_WEB_PASSWORD` exclusively via process env (never `--env` CLI args).
+ */
 package com.piwebmobile.engine
 
 import android.content.Context

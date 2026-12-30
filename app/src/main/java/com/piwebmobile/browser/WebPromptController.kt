@@ -1,3 +1,7 @@
+/**
+ * Bridges GeckoView [GeckoSession.PromptDelegate] callbacks (Alert, Confirm, Text, Choice,
+ * BeforeUnload, FilePicker, and loopback Basic Auth) to Jetpack Compose dialogs and Android SAF.
+ */
 package com.piwebmobile.browser
 
 import android.content.Context

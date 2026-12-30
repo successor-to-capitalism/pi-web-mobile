@@ -1,3 +1,9 @@
+/**
+ * First-launch initialization wizard and engine diagnostic console.
+ *
+ * Checks ARM64 ABI and free space, downloads/imports Rootfs (supporting `.tar.xz`/`.tar.gz`/`.zip`),
+ * displays smoke-test & Basic Auth status, and provides selectable/copyable logs and errors.
+ */
 package com.piwebmobile.ui.wizard
 
 import android.content.ClipData

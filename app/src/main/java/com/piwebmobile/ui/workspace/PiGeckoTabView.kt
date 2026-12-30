@@ -1,3 +1,7 @@
+/**
+ * Reusable single-[GeckoView] Composable wrapper attaching the active [GeckoSession]
+ * without closing inactive sessions, paired with `imePadding()` and [WebPromptHost] dialogs/SAF pickers.
+ */
 package com.piwebmobile.ui.workspace
 
 import android.net.Uri

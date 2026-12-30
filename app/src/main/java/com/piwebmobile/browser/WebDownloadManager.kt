@@ -1,3 +1,8 @@
+/**
+ * Exports GeckoView `onExternalResponse` downloads into Android `Downloads/`
+ * (`MediaStore.Downloads` on API 29+ or public directory on API 28), attaching Basic Auth
+ * automatically if an HTTP fallback fetch targets `127.0.0.1:30141`.
+ */
 package com.piwebmobile.browser
 
 import android.content.ContentValues

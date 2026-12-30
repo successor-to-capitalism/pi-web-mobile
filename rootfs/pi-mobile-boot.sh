@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Container entrypoint executed inside PRoot by EngineService (`PdnProotRuntime`).
+# Configures loopback host/port, full-performance idle policy (`PI_WEB_IDLE_TIMEOUT_MS=0`),
+# and launches `@agegr/pi-web` with `PI_WEB_PASSWORD` inherited from process env.
 set -euo pipefail
 
 export HOME="/root"

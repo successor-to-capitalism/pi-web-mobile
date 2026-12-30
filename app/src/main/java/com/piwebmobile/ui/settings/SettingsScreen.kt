@@ -1,3 +1,9 @@
+/**
+ * Settings & Private Workspace File Bridge screen.
+ *
+ * Houses Keep-Alive Center entry, SAF `/workspace` import/export & deletion, `~/.pi/agent` backup/restore,
+ * container HTTP/HTTPS proxy settings, `@agegr/pi-web@latest` upgrade, and atomic Rootfs updates.
+ */
 package com.piwebmobile.ui.settings
 
 import android.net.Uri

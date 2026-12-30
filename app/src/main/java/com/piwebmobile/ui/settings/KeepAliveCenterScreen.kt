@@ -1,3 +1,8 @@
+/**
+ * Keep-Alive Center screen combining non-root Doze/WakeLock/autostart controls,
+ * Path A (zero-`su` copyable script + Thanox/Scene/NoActive/Hail guide), Path B (optional one-time `su`
+ * with immediate revocation guide), and a red/green persistent-root risk indicator.
+ */
 package com.piwebmobile.ui.settings
 
 import android.content.ClipData

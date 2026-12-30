@@ -1,3 +1,12 @@
+/**
+ * Independent ForegroundService (`specialUse`) hosting the PRoot + Pi-Web Node.js server.
+ *
+ * Key responsibilities:
+ * - Spawns `/usr/local/bin/pi-mobile-boot.sh` in its own PTY session/process group via [PdnTerminalSession].
+ * - Polls `/api/web-auth` with Basic Auth (`Proxy.NO_PROXY`), using 1.5s polling during cold boot
+ *   (120s grace window) and 5s Watchdog + 1s crash checks once running.
+ * - Tears down the entire process group via `kill(-pgid, SIGTERM)` -> 3s wait -> `SIGKILL`.
+ */
 package com.piwebmobile.engine
 
 import android.app.Notification

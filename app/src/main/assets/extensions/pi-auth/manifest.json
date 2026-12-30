@@ -1,0 +1,28 @@
+{
+  "manifest_version": 2,
+  "name": "Pi-Web Mobile Auto Auth & Bridge",
+  "version": "0.3.0",
+  "description": "Built-in GeckoView extension for silent PI_WEB_PASSWORD HttpOnly cookie injection, 401 auto-reauth, and session-row menu bridge on 127.0.0.1:30141.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "pi-auth@piwebmobile.local"
+    }
+  },
+  "permissions": [
+    "nativeMessaging",
+    "geckoViewAddons",
+    "cookies",
+    "webRequest",
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://127.0.0.1/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

@@ -1,12 +1,26 @@
+/**
+ * Built-in GeckoView WebExtension background script (`pi-auth@piwebmobile.local`).
+ * Connects native messaging port `piAuth`, injects the server-issued session cookie
+ * (`pi_web_session` or `pi_web_session_http`) via `browser.cookies.set`, watches 401s
+ * on `http://127.0.0.1:30141/*`, and relays context-menu events.
+ */
 "use strict";
 
 const BASE_URL = "http://127.0.0.1:30141/";
 const AUTH_ENDPOINT = "http://127.0.0.1:30141/api/web-auth";
-const COOKIE_NAME = "pi_web_session_http";
+const DEFAULT_COOKIE_NAME = "pi_web_session";
 const NATIVE_APP = "piAuth";
 
 let port = null;
+let connectAttempt = 0;
 let lastAuthNotifyAt = 0;
+
+function nextReconnectDelayMs() {
+  connectAttempt += 1;
+  if (connectAttempt <= 5) return 200;
+  if (connectAttempt <= 10) return 500;
+  return 1000;
+}
 
 function connectNativePort() {
   try {
@@ -14,12 +28,13 @@ function connectNativePort() {
     port.onMessage.addListener(handleNativeMessage);
     port.onDisconnect.addListener(() => {
       port = null;
-      setTimeout(connectNativePort, 1000);
+      setTimeout(connectNativePort, nextReconnectDelayMs());
     });
     port.postMessage({ type: "ready" });
+    connectAttempt = 0;
   } catch (err) {
     port = null;
-    setTimeout(connectNativePort, 1500);
+    setTimeout(connectNativePort, nextReconnectDelayMs());
   }
 }
 
@@ -40,10 +55,13 @@ async function handleNativeMessage(message) {
             ? message.maxAgeSeconds
             : 60 * 60 * 24 * 30;
           const expirationDate = Math.floor(Date.now() / 1000) + maxAgeSeconds;
+          const cookieName = (typeof message.name === "string" && message.name)
+            ? message.name
+            : DEFAULT_COOKIE_NAME;
 
           const cookie = await browser.cookies.set({
             url: BASE_URL,
-            name: message.name || COOKIE_NAME,
+            name: cookieName,
             value: message.value,
             path: "/",
             httpOnly: true,
@@ -104,23 +122,28 @@ function postSafe(payload) {
   }
 }
 
-// Watch loopback responses for 401 so host can silently refresh cookie & reload
+// Watch loopback responses for 401 so host can silently refresh cookie & reload.
+// Gecko MatchPattern ignores ports in host strings, so filter by host and check exact origin.
 if (browser.webRequest && browser.webRequest.onCompleted) {
   browser.webRequest.onCompleted.addListener(
     (details) => {
-      if (details.statusCode === 401) {
+      if (
+        details.statusCode === 401 &&
+        typeof details.url === "string" &&
+        details.url.startsWith(BASE_URL)
+      ) {
         const now = Date.now();
         if (now - lastAuthNotifyAt > 2000) {
           lastAuthNotifyAt = now;
           postSafe({
             type: "authRequired",
-            url: details.url || BASE_URL,
+            url: details.url,
             status: details.statusCode
           });
         }
       }
     },
-    { urls: ["http://127.0.0.1:30141/*"] }
+    { urls: ["http://127.0.0.1/*"] }
   );
 }
 

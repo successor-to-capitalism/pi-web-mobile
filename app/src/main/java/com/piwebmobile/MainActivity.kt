@@ -1,3 +1,12 @@
+/**
+ * Single-activity host for Pi-Web Mobile.
+ *
+ * Lifecycle behavior:
+ * - Requests `POST_NOTIFICATIONS` on Android 13+ (non-blocking).
+ * - When Rootfs is already installed on cold start, pre-warms [GeckoRuntimeHolder] on the Main thread,
+ *   starts [EngineService], and lands directly in [WorkspaceScreen]; otherwise opens [BootWizardScreen].
+ * - Performs a silent persistent-root risk audit at startup ONLY if the user previously invoked Path B (`su`).
+ */
 package com.piwebmobile
 
 import android.Manifest

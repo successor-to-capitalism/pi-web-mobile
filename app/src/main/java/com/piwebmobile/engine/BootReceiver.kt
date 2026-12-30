@@ -1,3 +1,8 @@
+/**
+ * System broadcast receiver for `BOOT_COMPLETED` and `MY_PACKAGE_REPLACED`.
+ * Automatically starts [EngineService] after device reboot when enabled in [PreferencesStore]
+ * and Rootfs is already installed.
+ */
 package com.piwebmobile.engine
 
 import android.content.BroadcastReceiver

@@ -1,3 +1,9 @@
+/**
+ * Native PTY terminal screen embedding Termux [TerminalView] + [ExtraKeysBar].
+ *
+ * Tracks applied font size in Compose (`appliedTextSizePx`) because `TerminalRenderer.mTextSize`
+ * is package-private in `com.termux.view`, and initializes `setTextSize` before `attachSession`.
+ */
 package com.piwebmobile.ui.terminal
 
 import android.content.Context

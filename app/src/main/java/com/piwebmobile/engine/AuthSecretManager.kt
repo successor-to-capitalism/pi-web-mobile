@@ -1,3 +1,12 @@
+/**
+ * Generates and stores the 256-bit (64-hex-char) `PI_WEB_PASSWORD` secret in private `filesDir/.auth`
+ * with strict `0700`/`0600` POSIX permissions.
+ *
+ * Security invariants:
+ * - Never written to `/sdcard`, SAF exports, or logs.
+ * - Used by [EngineService] for Basic Auth health probes (`pi:<secret>`), by [GeckoRuntimeHolder]
+ *   for silent login, and by [EngineLogStore] to redact any accidental secret occurrence.
+ */
 package com.piwebmobile.engine
 
 import android.content.Context

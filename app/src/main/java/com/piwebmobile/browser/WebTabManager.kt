@@ -1,3 +1,10 @@
+/**
+ * Multi-tab [GeckoSession] pool bound to the single shared [GeckoRuntime].
+ *
+ * All sessions share the default non-isolated context (`contextId = null`, `usePrivateMode = false`)
+ * so `SharedWorker` event streams and `pi_web_session_http` cookies are shared across tabs.
+ * Inactive tabs stay alive unless `TRIM_MEMORY_RUNNING_CRITICAL` triggers LRU hibernation.
+ */
 package com.piwebmobile.browser
 
 import android.content.ComponentCallbacks2

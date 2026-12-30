@@ -1,3 +1,11 @@
+/**
+ * Process-wide [GeckoRuntime] singleton and silent authentication bridge.
+ *
+ * Installs the built-in `pi-auth` WebExtension, obtains the signed session cookie
+ * (`pi_web_session_http` on newer pi-web or `pi_web_session` on <=0.26.x) via native
+ * same-origin `POST /api/web-auth`, injects it over [WebExtension.Port], and relays
+ * 401 re-auth & `pi-web:session-row-contextmenu` events.
+ */
 package com.piwebmobile.browser
 
 import android.content.Context
@@ -48,6 +56,11 @@ data class SessionRowContextMenuEvent(
     val path: String,
     val cwd: String,
     val name: String,
+)
+
+private data class SignedSessionCookie(
+    val name: String,
+    val value: String,
 )
 
 /**
@@ -134,8 +147,9 @@ class GeckoRuntimeHolder(
     }
 
     /**
-     * Ensures the GeckoRuntime cookie jar has a valid `pi_web_session_http` HttpOnly cookie
-     * for `http://127.0.0.1:30141`. Safe to call repeatedly; serialized via [authMutex].
+     * Ensures the GeckoRuntime cookie jar has a valid signed Pi-Web session HttpOnly cookie
+     * (`pi_web_session` or `pi_web_session_http`) for `http://127.0.0.1:30141`.
+     * Safe to call repeatedly; serialized via [authMutex].
      */
     suspend fun ensureAuthenticated(forceRefresh: Boolean = false): Result<Unit> = authMutex.withLock {
         if (!forceRefresh && _authState.value is WebAuthState.Authenticated) {
@@ -143,11 +157,19 @@ class GeckoRuntimeHolder(
         }
         _authState.value = WebAuthState.Authenticating
         return try {
-            withContext(Dispatchers.Main) { getOrCreateRuntime() }
-            val cookieToken = withContext(Dispatchers.IO) { fetchSignedSessionCookieToken() }
-            injectCookieIntoGecko(cookieToken)
+            val runtime = withContext(Dispatchers.Main) { getOrCreateRuntime() }
+            if (extensionPort == null && portReadyDeferred.isCompleted) {
+                withContext(Dispatchers.Main) {
+                    portReadyDeferred = CompletableDeferred()
+                    installAuthExtension(runtime)
+                }
+            }
+            val signedCookie = withContext(Dispatchers.IO) { fetchSignedSessionCookie() }
+            injectCookieIntoGecko(signedCookie)
             _authState.value = WebAuthState.Authenticated
-            logStore.appendHostLog("GeckoView silent authentication succeeded (HttpOnly cookie injected).")
+            logStore.appendHostLog(
+                "GeckoView silent authentication succeeded (HttpOnly cookie ${signedCookie.name} injected)."
+            )
             if (forceRefresh) {
                 _authRefreshedEvents.tryEmit(Unit)
             }
@@ -255,7 +277,7 @@ class GeckoRuntimeHolder(
         }
     }
 
-    private fun fetchSignedSessionCookieToken(): String {
+    private fun fetchSignedSessionCookie(): SignedSessionCookie {
         val secret = authSecretManager.getOrCreateSecret()
         val payload = JSONObject().put("password", secret).toString()
         val request = Request.Builder()
@@ -270,20 +292,29 @@ class GeckoRuntimeHolder(
                 throw IOException("POST /api/web-auth failed with HTTP ${response.code}")
             }
             val setCookies = response.headers("Set-Cookie")
-            val targetCookie = setCookies.firstOrNull { it.startsWith("$HTTP_SESSION_COOKIE_NAME=") }
-                ?: throw IOException("Response missing $HTTP_SESSION_COOKIE_NAME Set-Cookie header")
-            val token = targetCookie
-                .substringAfter("$HTTP_SESSION_COOKIE_NAME=")
-                .substringBefore(';')
-                .trim()
-            if (token.isEmpty()) {
-                throw IOException("Empty $HTTP_SESSION_COOKIE_NAME cookie token")
+            for (candidateName in ACCEPTED_SESSION_COOKIE_NAMES) {
+                val matched = setCookies.firstOrNull { it.startsWith("$candidateName=") }
+                    ?: continue
+                val token = matched
+                    .substringAfter("$candidateName=")
+                    .substringBefore(';')
+                    .trim()
+                if (token.isNotEmpty()) {
+                    return SignedSessionCookie(name = candidateName, value = token)
+                }
             }
-            return token
+            val observedNames = setCookies
+                .map { it.substringBefore('=').trim() }
+                .filter { it.isNotEmpty() }
+            throw IOException(
+                "Response missing expected session Set-Cookie header " +
+                    "(expected one of ${ACCEPTED_SESSION_COOKIE_NAMES.joinToString(", ")}, " +
+                    "observed=${observedNames.ifEmpty { listOf("none") }.joinToString(", ")})"
+            )
         }
     }
 
-    private suspend fun injectCookieIntoGecko(token: String) {
+    private suspend fun injectCookieIntoGecko(cookie: SignedSessionCookie) {
         val port = extensionPort ?: withTimeout(10_000L) {
             portReadyDeferred.await()
         }
@@ -294,8 +325,8 @@ class GeckoRuntimeHolder(
         val message = JSONObject()
             .put("type", "setCookie")
             .put("requestId", requestId)
-            .put("name", HTTP_SESSION_COOKIE_NAME)
-            .put("value", token)
+            .put("name", cookie.name)
+            .put("value", cookie.value)
             .put("password", authSecretManager.getOrCreateSecret())
             .put("maxAgeSeconds", SESSION_COOKIE_MAX_AGE_SECONDS)
 
@@ -319,7 +350,12 @@ class GeckoRuntimeHolder(
         const val PI_WEB_ORIGIN = "http://${BuildConfig.PI_WEB_HOST}:${BuildConfig.PI_WEB_PORT}"
         const val DEFAULT_PI_WEB_URL = "$PI_WEB_ORIGIN/"
         private const val WEB_AUTH_URL = "$PI_WEB_ORIGIN/api/web-auth"
-        private const val HTTP_SESSION_COOKIE_NAME = "pi_web_session_http"
+        // @agegr/pi-web <=0.26.x issues `pi_web_session` for both HTTP & HTTPS;
+        // newer upstream splits plain-HTTP into `pi_web_session_http`. Support both.
+        private val ACCEPTED_SESSION_COOKIE_NAMES = listOf(
+            "pi_web_session_http",
+            "pi_web_session",
+        )
         private const val SESSION_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30
         private const val EXTENSION_URI = "resource://android/assets/extensions/pi-auth/"
         private const val EXTENSION_ID = "pi-auth@piwebmobile.local"

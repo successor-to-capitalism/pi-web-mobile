@@ -67,10 +67,20 @@ jobs:
           (cd dist-apk && sha256sum *.apk > SHA256SUMS)
           cat dist-apk/SHA256SUMS
 
-          # Verify only arm64-v8a native libs are packaged
+          # Verify only arm64-v8a native libs and built-in pi-auth extension assets are packaged
           APK_CHECK="$(ls dist-apk/*.apk | head -n 1)"
           echo "Inspecting lib/ entries in ${APK_CHECK}:"
           unzip -l "$APK_CHECK" | grep -E "lib/.+\.so$" | head -n 30 || true
+          echo "Verifying built-in pi-auth WebExtension assets in ${APK_CHECK}:"
+          for required_asset in \
+            "assets/extensions/pi-auth/manifest.json" \
+            "assets/extensions/pi-auth/background.js" \
+            "assets/extensions/pi-auth/content.js"; do
+            if ! unzip -l "$APK_CHECK" | grep -Fq "$required_asset"; then
+              echo "ERROR: Missing required APK asset: $required_asset" >&2
+              exit 1
+            fi
+          done
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4

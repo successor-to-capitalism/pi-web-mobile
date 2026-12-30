@@ -1,3 +1,12 @@
+/**
+ * Rootfs installation, verification, and atomic upgrade manager.
+ *
+ * Key responsibilities:
+ * - Fetches `manifest.json`, resumes downloads via HTTP `Range`, and verifies SHA-256.
+ * - Supports local SAF `.tar.xz`/`.tar.gz`/`.tar` as well as GitHub Actions artifact `.zip` auto-unwrapping.
+ * - Falls back to `org.tukaani.xz.XZInputStream` -> plain tar if native libarchive hits `archive_corrupt`.
+ * - Upgrades atomically via `debian-pi-next` staging + smoke test + `debian-pi-rollback`.
+ */
 package com.piwebmobile.engine
 
 import android.content.Context

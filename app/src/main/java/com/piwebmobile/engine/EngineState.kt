@@ -1,3 +1,7 @@
+/**
+ * Global observable state holder (`StateFlow<EngineStatus>`) bridging [EngineService] lifecycle,
+ * Watchdog Basic Auth probes, process group memory usage, and UI status banners.
+ */
 package com.piwebmobile.engine
 
 import kotlinx.coroutines.flow.MutableStateFlow

@@ -1,3 +1,7 @@
+/**
+ * Dual-path keep-alive helper (Path A zero-`su` default + Path B optional one-time `su`)
+ * and persistent-root risk self-auditor (`su -c id` probe with tight timeout).
+ */
 package com.piwebmobile.engine
 
 import android.annotation.SuppressLint

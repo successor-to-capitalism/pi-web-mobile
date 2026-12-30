@@ -1,3 +1,11 @@
+/**
+ * Process-wide manual DI container holding all singleton managers and private storage paths.
+ *
+ * Directory layout under `filesDir`:
+ * - `linux/debian-pi`: PRoot Debian Bookworm ARM64 rootfs
+ * - `workspace`: private coding workspace bound to guest `/workspace`
+ * - `pi-agent`: Pi agent config & session history bound to `/root/.pi/agent` (survives rootfs updates)
+ */
 package com.piwebmobile.app
 
 import android.content.Context

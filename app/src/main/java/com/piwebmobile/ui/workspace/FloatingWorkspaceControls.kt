@@ -5,7 +5,7 @@
  * Layout:
  * - Bottom-right anchor pair:
  *   - Right button: compact main FAB expanding a slender vertical column of all app actions
- *     (Web / Terminal / Split[wide] / Settings / New Tab / Reload / Restart Engine).
+ *     (Web / Terminal / Split[wide] / Settings / New Tab / Reload / Restart Engine / Hide 15s).
  *   - Left button: compact tab switcher button expanding a pure tab list menu where each tab
  *     shows a single line (custom name <= 10 chars, or live first 10 chars of user's latest sentence)
  *     plus rename and close controls.
@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.ViewSidebar
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -64,7 +65,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -84,6 +87,9 @@ import com.piwebmobile.browser.MAX_TAB_LABEL_CHARS
 import com.piwebmobile.browser.WebTabUiState
 import com.piwebmobile.browser.trimTabLabel
 import com.piwebmobile.ui.theme.PiWebPalette
+import kotlinx.coroutines.delay
+
+private const val HIDE_CONTROLS_DURATION_MS = 15_000L
 
 enum class FloatingPanel {
     NONE,
@@ -109,142 +115,162 @@ fun FloatingWorkspaceControlsOverlay(
     onRestartEngine: () -> Unit,
 ) {
     var renamingTab by remember { mutableStateOf<WebTabUiState?>(null) }
+    var hideTrigger by remember { mutableIntStateOf(0) }
+    var controlsHidden by remember { mutableStateOf(false) }
+
+    LaunchedEffect(hideTrigger) {
+        if (hideTrigger > 0) {
+            controlsHidden = true
+            delay(HIDE_CONTROLS_DURATION_MS)
+            controlsHidden = false
+        }
+    }
+
     val animatedBottomPadding by animateDpAsState(
         targetValue = 10.dp + extraBottomPadding,
         label = "floatingControlsBottomOffset",
     )
 
-    Box(
+    AnimatedVisibility(
+        visible = !controlsHidden,
+        enter = fadeIn(),
+        exit = fadeOut(),
         modifier = Modifier
             .fillMaxSize()
             .zIndex(50f),
     ) {
-        // Click-outside scrim to collapse whichever floating panel is expanded
-        if (expandedPanel != FloatingPanel.NONE) {
-            Box(
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Click-outside scrim to collapse whichever floating panel is expanded
+            if (expandedPanel != FloatingPanel.NONE) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.06f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onChangePanel(FloatingPanel.NONE) },
+                        ),
+                )
+            }
+
+            Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.06f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { onChangePanel(FloatingPanel.NONE) },
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(end = 10.dp, bottom = animatedBottomPadding),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                // 1. Main Actions Panel ("小小一列")
+                AnimatedVisibility(
+                    visible = expandedPanel == FloatingPanel.ACTIONS,
+                    enter = fadeIn() + scaleIn(
+                        initialScale = 0.92f,
+                        transformOrigin = TransformOrigin(1f, 1f),
                     ),
-            )
-        }
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(end = 10.dp, bottom = animatedBottomPadding),
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            // 1. Main Actions Panel ("小小一列")
-            AnimatedVisibility(
-                visible = expandedPanel == FloatingPanel.ACTIONS,
-                enter = fadeIn() + scaleIn(
-                    initialScale = 0.92f,
-                    transformOrigin = TransformOrigin(1f, 1f),
-                ),
-                exit = fadeOut() + scaleOut(
-                    targetScale = 0.92f,
-                    transformOrigin = TransformOrigin(1f, 1f),
-                ),
-            ) {
-                ActionsVerticalColumn(
-                    currentSection = currentSection,
-                    supportsSplitScreen = supportsSplitScreen,
-                    onSelectSection = { section ->
-                        onSelectSection(section)
-                        onChangePanel(FloatingPanel.NONE)
-                    },
-                    onNewTab = {
-                        onNewTab()
-                        onChangePanel(FloatingPanel.NONE)
-                    },
-                    onReload = {
-                        onReload()
-                        onChangePanel(FloatingPanel.NONE)
-                    },
-                    onRestartEngine = {
-                        onRestartEngine()
-                        onChangePanel(FloatingPanel.NONE)
-                    },
-                )
-            }
-
-            // 2. Pure Session Tabs Panel (only tabs: single-line user last sentence or custom name)
-            AnimatedVisibility(
-                visible = expandedPanel == FloatingPanel.TABS,
-                enter = fadeIn() + scaleIn(
-                    initialScale = 0.94f,
-                    transformOrigin = TransformOrigin(0.85f, 1f),
-                ),
-                exit = fadeOut() + scaleOut(
-                    targetScale = 0.94f,
-                    transformOrigin = TransformOrigin(0.85f, 1f),
-                ),
-            ) {
-                SessionTabsMenu(
-                    tabs = tabs,
-                    activeTabId = activeTabId,
-                    onSelectTab = { tabId ->
-                        onSelectTab(tabId)
-                        onChangePanel(FloatingPanel.NONE)
-                    },
-                    onRequestRename = { tab ->
-                        renamingTab = tab
-                    },
-                    onCloseTab = { tabId ->
-                        onCloseTab(tabId)
-                    },
-                )
-            }
-
-            // 3. Bottom-right fixed compact dual triggers: [Tabs] (left) + [Actions] (right)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val tabsOpen = expandedPanel == FloatingPanel.TABS
-                FloatingPillTrigger(
-                    active = tabsOpen,
-                    onClick = {
-                        onChangePanel(if (tabsOpen) FloatingPanel.NONE else FloatingPanel.TABS)
-                    },
+                    exit = fadeOut() + scaleOut(
+                        targetScale = 0.92f,
+                        transformOrigin = TransformOrigin(1f, 1f),
+                    ),
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Layers,
-                        contentDescription = "切换标签页",
-                        modifier = Modifier.size(16.dp),
-                        tint = if (tabsOpen) PiWebPalette.Accent else PiWebPalette.Text,
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = tabs.size.coerceAtLeast(1).toString(),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (tabsOpen) PiWebPalette.Accent else PiWebPalette.Text,
-                        maxLines = 1,
+                    ActionsVerticalColumn(
+                        currentSection = currentSection,
+                        supportsSplitScreen = supportsSplitScreen,
+                        onSelectSection = { section ->
+                            onSelectSection(section)
+                            onChangePanel(FloatingPanel.NONE)
+                        },
+                        onNewTab = {
+                            onNewTab()
+                            onChangePanel(FloatingPanel.NONE)
+                        },
+                        onReload = {
+                            onReload()
+                            onChangePanel(FloatingPanel.NONE)
+                        },
+                        onRestartEngine = {
+                            onRestartEngine()
+                            onChangePanel(FloatingPanel.NONE)
+                        },
+                        onHideControls = {
+                            onChangePanel(FloatingPanel.NONE)
+                            hideTrigger++
+                        },
                     )
                 }
 
-                val actionsOpen = expandedPanel == FloatingPanel.ACTIONS
-                FloatingSquareTrigger(
-                    active = actionsOpen,
-                    onClick = {
-                        onChangePanel(if (actionsOpen) FloatingPanel.NONE else FloatingPanel.ACTIONS)
-                    },
+                // 2. Pure Session Tabs Panel (only tabs: single-line user last sentence or custom name)
+                AnimatedVisibility(
+                    visible = expandedPanel == FloatingPanel.TABS,
+                    enter = fadeIn() + scaleIn(
+                        initialScale = 0.94f,
+                        transformOrigin = TransformOrigin(0.85f, 1f),
+                    ),
+                    exit = fadeOut() + scaleOut(
+                        targetScale = 0.94f,
+                        transformOrigin = TransformOrigin(0.85f, 1f),
+                    ),
                 ) {
-                    Icon(
-                        imageVector = if (actionsOpen) Icons.Default.Close else Icons.Default.GridView,
-                        contentDescription = "功能菜单",
-                        modifier = Modifier.size(18.dp),
-                        tint = if (actionsOpen) PiWebPalette.Accent else PiWebPalette.Text,
+                    SessionTabsMenu(
+                        tabs = tabs,
+                        activeTabId = activeTabId,
+                        onSelectTab = { tabId ->
+                            onSelectTab(tabId)
+                            onChangePanel(FloatingPanel.NONE)
+                        },
+                        onRequestRename = { tab ->
+                            renamingTab = tab
+                        },
+                        onCloseTab = { tabId ->
+                            onCloseTab(tabId)
+                        },
                     )
+                }
+
+                // 3. Bottom-right fixed compact dual triggers: [Tabs] (left) + [Actions] (right)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val tabsOpen = expandedPanel == FloatingPanel.TABS
+                    FloatingPillTrigger(
+                        active = tabsOpen,
+                        onClick = {
+                            onChangePanel(if (tabsOpen) FloatingPanel.NONE else FloatingPanel.TABS)
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Layers,
+                            contentDescription = "切换标签页",
+                            modifier = Modifier.size(16.dp),
+                            tint = if (tabsOpen) PiWebPalette.Accent else PiWebPalette.Text,
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = tabs.size.coerceAtLeast(1).toString(),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (tabsOpen) PiWebPalette.Accent else PiWebPalette.Text,
+                            maxLines = 1,
+                        )
+                    }
+
+                    val actionsOpen = expandedPanel == FloatingPanel.ACTIONS
+                    FloatingSquareTrigger(
+                        active = actionsOpen,
+                        onClick = {
+                            onChangePanel(if (actionsOpen) FloatingPanel.NONE else FloatingPanel.ACTIONS)
+                        },
+                    ) {
+                        Icon(
+                            imageVector = if (actionsOpen) Icons.Default.Close else Icons.Default.GridView,
+                            contentDescription = "功能菜单",
+                            modifier = Modifier.size(18.dp),
+                            tint = if (actionsOpen) PiWebPalette.Accent else PiWebPalette.Text,
+                        )
+                    }
                 }
             }
         }
@@ -321,13 +347,14 @@ private fun ActionsVerticalColumn(
     onNewTab: () -> Unit,
     onReload: () -> Unit,
     onRestartEngine: () -> Unit,
+    onHideControls: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = PiWebPalette.Bg,
         border = BorderStroke(1.dp, PiWebPalette.Border),
         shadowElevation = 6.dp,
-        modifier = Modifier.width(136.dp),
+        modifier = Modifier.width(156.dp),
     ) {
         Column(
             modifier = Modifier.padding(vertical = 5.dp, horizontal = 4.dp),
@@ -382,6 +409,12 @@ private fun ActionsVerticalColumn(
                 label = "重启引擎",
                 selected = false,
                 onClick = onRestartEngine,
+            )
+            CompactActionRow(
+                icon = Icons.Default.VisibilityOff,
+                label = "隐藏双按钮15s",
+                selected = false,
+                onClick = onHideControls,
             )
         }
     }

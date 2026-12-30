@@ -60,10 +60,21 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist-apk
-          cp app/build/outputs/apk/debug/*.apk dist-apk/ || true
-          if [[ -d app/build/outputs/apk/release ]]; then
-            cp app/build/outputs/apk/release/*.apk dist-apk/ || true
+          echo "Inspecting Gradle APK output directories:"
+          ls -la app/build/outputs/apk/debug/ || true
+          ls -la app/build/outputs/apk/release/ || true
+
+          cp app/build/outputs/apk/debug/*.apk dist-apk/
+          if compgen -G "app/build/outputs/apk/release/*.apk" > /dev/null; then
+            cp app/build/outputs/apk/release/*.apk dist-apk/
           fi
+
+          if ! compgen -G "dist-apk/*.apk" > /dev/null; then
+            echo "ERROR: No APK files found in dist-apk/!" >&2
+            exit 1
+          fi
+
+          ls -lh dist-apk/
           (cd dist-apk && sha256sum *.apk > SHA256SUMS)
           cat dist-apk/SHA256SUMS
 
@@ -83,11 +94,24 @@ jobs:
           done
 
       - name: Upload APK artifacts
-        uses: actions/upload-artifact@v4
+        id: upload_apk
+        uses: actions/upload-artifact@v7
         with:
           name: pi-web-mobile-apk-arm64
           path: dist-apk/
-          retention-days: 14
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      - name: Verify uploaded artifact ID
+        shell: bash
+        run: |
+          echo "Uploaded artifact-id=${{ steps.upload_apk.outputs.artifact-id }}"
+          echo "Uploaded artifact-url=${{ steps.upload_apk.outputs.artifact-url }}"
+          if [[ -z "${{ steps.upload_apk.outputs.artifact-id }}" ]]; then
+            echo "ERROR: actions/upload-artifact did not return an artifact-id!" >&2
+            exit 1
+          fi
 
       - name: Publish GitHub Release on Tag
         if: startsWith(github.ref, 'refs/tags/v')

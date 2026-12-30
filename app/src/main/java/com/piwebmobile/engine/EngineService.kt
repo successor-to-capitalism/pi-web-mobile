@@ -324,13 +324,19 @@ class EngineService : Service() {
                     }
                 }
 
-                // Wait 5s while also checking every 1s for immediate crash detection (<=5s recovery SLA)
-                for (tick in 0 until 5) {
-                    if (!isActive || intentionalStop) break
-                    delay(1_000L)
-                    val s = activeSession
-                    if (s == null || s.isClosed || runCatching { s.poll() }.getOrNull() != null) {
-                        break
+                // While starting, probe every 1.5s so UI unblocks immediately once ready;
+                // once running, keep the 5s Watchdog interval (with 1s crash checks).
+                val isBooting = EngineStateHolder.status.value.phase != EnginePhase.RUNNING
+                if (isBooting) {
+                    delay(1_500L)
+                } else {
+                    for (tick in 0 until 5) {
+                        if (!isActive || intentionalStop) break
+                        delay(1_000L)
+                        val s = activeSession
+                        if (s == null || s.isClosed || runCatching { s.poll() }.getOrNull() != null) {
+                            break
+                        }
                     }
                 }
             }
@@ -523,8 +529,10 @@ class EngineService : Service() {
         private const val NOTIFICATION_CHANNEL_ID = "pi_web_engine_channel"
         private const val NOTIFICATION_ID = 30141
         private const val WATCHDOG_INTERVAL_MS = 5_000L
-        private const val COLD_START_GRACE_MS = 30_000L
-        private const val MAX_CONSECUTIVE_PROBE_FAILURES = 3
+        // Next.js + pi SDK cold boot inside PRoot can take >30s on mobile devices;
+        // do not prematurely kill and restart an alive booting process.
+        private const val COLD_START_GRACE_MS = 120_000L
+        private const val MAX_CONSECUTIVE_PROBE_FAILURES = 6
 
         private val WEB_AUTH_URL =
             "http://${BuildConfig.PI_WEB_HOST}:${BuildConfig.PI_WEB_PORT}/api/web-auth"

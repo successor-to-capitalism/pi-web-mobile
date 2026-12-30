@@ -191,7 +191,7 @@ class GeckoRuntimeHolder(
         }
 
         runtime.webExtensionController
-            .ensureBuiltIn(EXTENSION_URI, EXTENSION_ID)
+            .installBuiltIn(EXTENSION_URI)
             .accept(
                 { ext ->
                     if (ext != null) {
@@ -200,7 +200,11 @@ class GeckoRuntimeHolder(
                     }
                 },
                 { err ->
-                    logStore.appendHostLog("Failed to install pi-auth extension: ${err?.message ?: err}")
+                    val msg = err?.message ?: err?.toString() ?: "unknown error"
+                    logStore.appendHostLog("Failed to install pi-auth extension: $msg")
+                    if (!portReadyDeferred.isCompleted) {
+                        portReadyDeferred.completeExceptionally(IOException("pi-auth install failed: $msg"))
+                    }
                 },
             )
     }
@@ -292,6 +296,7 @@ class GeckoRuntimeHolder(
             .put("requestId", requestId)
             .put("name", HTTP_SESSION_COOKIE_NAME)
             .put("value", token)
+            .put("password", authSecretManager.getOrCreateSecret())
             .put("maxAgeSeconds", SESSION_COOKIE_MAX_AGE_SECONDS)
 
         mainHandler.post {

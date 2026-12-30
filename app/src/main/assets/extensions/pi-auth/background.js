@@ -1,6 +1,7 @@
 "use strict";
 
 const BASE_URL = "http://127.0.0.1:30141/";
+const AUTH_ENDPOINT = "http://127.0.0.1:30141/api/web-auth";
 const COOKIE_NAME = "pi_web_session_http";
 const NATIVE_APP = "piAuth";
 
@@ -27,34 +28,56 @@ async function handleNativeMessage(message) {
     return;
   }
 
-  if (message.type === "setCookie") {
+  if (message.type === "setCookie" || message.type === "login") {
     const requestId = message.requestId || null;
     try {
-      const value = typeof message.value === "string" ? message.value : "";
-      if (!value) {
-        throw new Error("Missing session cookie value");
-      }
-      const maxAgeSeconds = Number.isFinite(message.maxAgeSeconds)
-        ? message.maxAgeSeconds
-        : 60 * 60 * 24 * 30;
-      const expirationDate = Math.floor(Date.now() / 1000) + maxAgeSeconds;
+      let ok = false;
+      let methodError = null;
 
-      const cookie = await browser.cookies.set({
-        url: BASE_URL,
-        name: message.name || COOKIE_NAME,
-        value,
-        path: "/",
-        httpOnly: true,
-        secure: false,
-        sameSite: "lax",
-        expirationDate
-      });
+      if (typeof message.value === "string" && message.value && browser.cookies && browser.cookies.set) {
+        try {
+          const maxAgeSeconds = Number.isFinite(message.maxAgeSeconds)
+            ? message.maxAgeSeconds
+            : 60 * 60 * 24 * 30;
+          const expirationDate = Math.floor(Date.now() / 1000) + maxAgeSeconds;
+
+          const cookie = await browser.cookies.set({
+            url: BASE_URL,
+            name: message.name || COOKIE_NAME,
+            value: message.value,
+            path: "/",
+            httpOnly: true,
+            secure: false,
+            sameSite: "lax",
+            expirationDate
+          });
+          ok = Boolean(cookie);
+          if (!ok) {
+            methodError = "browser.cookies.set returned null";
+          }
+        } catch (cookieErr) {
+          methodError = String(cookieErr);
+        }
+      }
+
+      if (!ok && typeof message.password === "string" && message.password) {
+        const resp = await fetch(AUTH_ENDPOINT, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password: message.password })
+        });
+        ok = resp.ok;
+        if (!ok) {
+          methodError = "POST /api/web-auth HTTP " + resp.status;
+        }
+      }
 
       postSafe({
         type: "setCookieResult",
         requestId,
-        ok: Boolean(cookie),
-        error: cookie ? null : "browser.cookies.set returned null"
+        ok,
+        error: ok ? null : (methodError || "Cookie injection failed")
       });
     } catch (err) {
       postSafe({

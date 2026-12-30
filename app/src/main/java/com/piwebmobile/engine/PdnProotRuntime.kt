@@ -136,7 +136,8 @@ class PdnProotRuntime(
         )
 
         val env = builder.environment()
-        env["PROOT_NO_SECCOMP"] = "1"
+        configureSeccompEnv(env, instanceName)
+        env["UV_USE_IO_URING"] = "0"
         env["LANG"] = "C.UTF-8"
         env["LC_ALL"] = "C.UTF-8"
         env["PI_WEB_PASSWORD"] = piWebPassword
@@ -168,7 +169,8 @@ class PdnProotRuntime(
             configuration = defaultConfiguration(),
         )
         val env = builder.environment()
-        env["PROOT_NO_SECCOMP"] = "1"
+        configureSeccompEnv(env, instanceName)
+        env["UV_USE_IO_URING"] = "0"
         env["TERM"] = "xterm-256color"
         env["LANG"] = "C.UTF-8"
         env["LC_ALL"] = "C.UTF-8"
@@ -182,6 +184,7 @@ class PdnProotRuntime(
 
     /**
      * Runs `node -v && pi-web version` inside the target rootfs instance to verify it is runnable.
+     * Uses a bounded timeout (45s) so an incompatible seccomp/kernel never hangs indefinitely.
      */
     fun runSmokeTest(instanceName: String = ROOTFS_INSTANCE_NAME): SmokeTestResult {
         ensureHostDirectories()
@@ -192,13 +195,14 @@ class PdnProotRuntime(
 
         val builder = pdnRuntime.exec(
             name = instanceName,
-            command = listOf("/bin/bash", "-lc", "node -v && pi-web version"),
+            command = listOf("/bin/sh", "-c", "node -v && pi-web version"),
             configuration = defaultConfiguration(),
         )
-        builder.environment()["PROOT_NO_SECCOMP"] = "1"
+        configureSeccompEnv(builder.environment(), instanceName)
+        builder.environment()["UV_USE_IO_URING"] = "0"
 
         val result: PdnResult = try {
-            operations.run(
+            val task = operations.start(
                 builder,
                 object : PdnListener {
                     override fun onStdout(data: ByteArray) {
@@ -211,7 +215,9 @@ class PdnProotRuntime(
 
                     override fun onEvent(event: PdnEvent) = Unit
                 },
+                45_000L,
             )
+            task.await()
         } catch (e: Exception) {
             return SmokeTestResult(
                 success = false,
@@ -272,7 +278,8 @@ class PdnProotRuntime(
             configuration = defaultConfiguration(),
         )
         val env = builder.environment()
-        env["PROOT_NO_SECCOMP"] = "1"
+        configureSeccompEnv(env, instanceName)
+        env["UV_USE_IO_URING"] = "0"
         env["LANG"] = "C.UTF-8"
         extraEnv.forEach { (k, v) ->
             if (k.isNotBlank() && !k.contains('=')) env[k] = v
@@ -341,6 +348,42 @@ class PdnProotRuntime(
         }
     }
 
+    /**
+     * Probes once whether PRoot seccomp BPF acceleration works on this device kernel
+     * (fast 5x-10x syscall path). Falls back to `PROOT_NO_SECCOMP=1` if the probe
+     * fails or times out (e.g., kernels where seccomp clone loops occur).
+     */
+    private fun configureSeccompEnv(env: MutableMap<String, String>, instanceName: String) {
+        if (seccompWorks(instanceName)) {
+            env.remove("PROOT_NO_SECCOMP")
+        } else {
+            env["PROOT_NO_SECCOMP"] = "1"
+        }
+    }
+
+    private fun seccompWorks(instanceName: String): Boolean {
+        cachedSeccompWorking?.let { return it }
+        synchronized(seccompProbeLock) {
+            cachedSeccompWorking?.let { return it }
+            val root = File(rootfsBaseDir, instanceName)
+            if (!File(root, "bin/sh").exists() || !File(root, "bin/true").exists()) {
+                return false
+            }
+            val works = runCatching {
+                val builder = pdnRuntime.exec(
+                    name = instanceName,
+                    command = listOf("/bin/sh", "-c", "/bin/true; /bin/true"),
+                    configuration = defaultConfiguration(),
+                )
+                builder.environment().remove("PROOT_NO_SECCOMP")
+                val task = operations.start(builder, object : PdnListener {}, 6_000L)
+                task.await().isSuccess
+            }.getOrDefault(false)
+            cachedSeccompWorking = works
+            return works
+        }
+    }
+
     private fun defaultConfiguration(): PdnConfiguration {
         val binds = listOf(
             PdnBind(workspaceDir, "/workspace"),
@@ -358,5 +401,9 @@ class PdnProotRuntime(
         const val ROOTFS_INSTANCE_NAME = "debian-pi"
         private const val SIGTERM = 15
         private const val SIGKILL = 9
+        private val seccompProbeLock = Any()
+
+        @Volatile
+        private var cachedSeccompWorking: Boolean? = null
     }
 }

@@ -105,6 +105,7 @@ fun WorkspaceScreen(
     val tabSnapshot by container.webTabManager.snapshot.collectAsState()
     val activeSession by container.webTabManager.activeSession.collectAsState()
     val rootAudit by container.keepAliveHelper.rootAudit.collectAsState()
+    val recentLogs by container.logStore.recentLines.collectAsState()
 
     val supportsSplitScreen = configuration.screenWidthDp >= 680 ||
         (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && configuration.screenWidthDp >= 580)
@@ -270,22 +271,55 @@ fun WorkspaceScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(24.dp),
+                        .padding(20.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "正在准备 Pi-Web 本地工作区",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Text(
-                            text = "GeckoView 将自动注入 HttpOnly 登录态 Cookie（全程免输密码）",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    SelectionContainer {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "正在准备 Pi-Web 本地工作区",
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                text = "引擎：${engineStatus.phase} · ${engineStatus.detail}\n鉴权：$authState",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { EngineService.restart(context) }) {
+                                    Text("重启引擎")
+                                }
+                                Button(
+                                    enabled = engineStatus.phase == EnginePhase.RUNNING,
+                                    onClick = {
+                                        scope.launch {
+                                            val r = container.geckoRuntimeHolder.ensureAuthenticated(forceRefresh = true)
+                                            if (r.isSuccess) {
+                                                container.webTabManager.initializeAndLoadAfterAuth()
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    Text("重试鉴权")
+                                }
+                            }
+                            if (recentLogs.isNotEmpty()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = recentLogs.takeLast(10).joinToString("\n"),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.padding(10.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -7,6 +7,16 @@ on:
       - "v*"
   pull_request:
   workflow_dispatch:
+    inputs:
+      build_type:
+        description: "Build variant to produce"
+        required: true
+        default: "debug"
+        type: choice
+        options:
+          - debug
+          - release
+          - both
 
 permissions:
   contents: write
@@ -17,6 +27,42 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Determine build targets
+        id: targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_DEBUG="true"
+          BUILD_RELEASE="false"
+
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            BUILD_DEBUG="true"
+            BUILD_RELEASE="true"
+          elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            case "${{ inputs.build_type }}" in
+              debug)
+                BUILD_DEBUG="true"
+                BUILD_RELEASE="false"
+                ;;
+              release)
+                BUILD_DEBUG="false"
+                BUILD_RELEASE="true"
+                ;;
+              both)
+                BUILD_DEBUG="true"
+                BUILD_RELEASE="true"
+                ;;
+              *)
+                echo "ERROR: Unknown build_type: ${{ inputs.build_type }}" >&2
+                exit 1
+                ;;
+            esac
+          fi
+
+          echo "build_debug=${BUILD_DEBUG}" >> "$GITHUB_OUTPUT"
+          echo "build_release=${BUILD_RELEASE}" >> "$GITHUB_OUTPUT"
+          echo "Resolved targets: build_debug=${BUILD_DEBUG}, build_release=${BUILD_RELEASE}"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v6
@@ -30,11 +76,12 @@ jobs:
           gradle-version: "9.9.4"
 
       - name: Build Debug APK
+        if: steps.targets.outputs.build_debug == 'true'
         run: gradle :app:assembleDebug --console=plain --stacktrace
 
       - name: Decode Release Keystore (if configured)
         id: keystore
-        if: github.event_name != 'pull_request'
+        if: steps.targets.outputs.build_release == 'true'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         shell: bash
@@ -47,7 +94,7 @@ jobs:
           fi
 
       - name: Build Release APK
-        if: github.event_name != 'pull_request'
+        if: steps.targets.outputs.build_release == 'true'
         env:
           ANDROID_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -59,71 +106,105 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p dist-apk
-          echo "Inspecting Gradle APK output directories:"
-          ls -la app/build/outputs/apk/debug/ || true
-          ls -la app/build/outputs/apk/release/ || true
 
-          cp app/build/outputs/apk/debug/*.apk dist-apk/
-          if compgen -G "app/build/outputs/apk/release/*.apk" > /dev/null; then
-            cp app/build/outputs/apk/release/*.apk dist-apk/
-          fi
+          verify_apk_dir() {
+            local src_dir="$1"
+            local out_dir="$2"
+            local label="$3"
 
-          if ! compgen -G "dist-apk/*.apk" > /dev/null; then
-            echo "ERROR: No APK files found in dist-apk/!" >&2
-            exit 1
-          fi
+            mkdir -p "$out_dir"
+            echo "Inspecting Gradle ${label} APK output directory:"
+            ls -la "$src_dir" || true
 
-          ls -lh dist-apk/
-          (cd dist-apk && sha256sum *.apk > SHA256SUMS)
-          cat dist-apk/SHA256SUMS
-
-          # Verify only arm64-v8a native libs and built-in pi-auth extension assets are packaged
-          APK_CHECK="$(ls dist-apk/*.apk | head -n 1)"
-          echo "Inspecting lib/ entries in ${APK_CHECK}:"
-          unzip -l "$APK_CHECK" | grep -E "lib/.+\.so$" | head -n 30 || true
-          echo "Verifying built-in pi-auth WebExtension assets in ${APK_CHECK}:"
-          for required_asset in \
-            "assets/extensions/pi-auth/manifest.json" \
-            "assets/extensions/pi-auth/background.js" \
-            "assets/extensions/pi-auth/zoom-init.js" \
-            "assets/extensions/pi-auth/content.js"; do
-            if ! unzip -l "$APK_CHECK" | grep -Fq "$required_asset"; then
-              echo "ERROR: Missing required APK asset: $required_asset" >&2
+            if ! compgen -G "${src_dir}/*.apk" > /dev/null; then
+              echo "ERROR: No ${label} APK files found in ${src_dir}!" >&2
               exit 1
             fi
-          done
 
-      - name: Upload APK artifacts
-        id: upload_apk
+            cp "${src_dir}"/*.apk "$out_dir/"
+            ls -lh "$out_dir/"
+            (cd "$out_dir" && sha256sum *.apk > SHA256SUMS)
+            cat "${out_dir}/SHA256SUMS"
+
+            local apk_check
+            apk_check="$(ls "${out_dir}"/*.apk | head -n 1)"
+            echo "Inspecting lib/ entries in ${apk_check}:"
+            unzip -l "$apk_check" | grep -E "lib/.+\.so$" | head -n 30 || true
+            echo "Verifying built-in pi-auth WebExtension assets in ${apk_check}:"
+            for required_asset in \
+              "assets/extensions/pi-auth/manifest.json" \
+              "assets/extensions/pi-auth/background.js" \
+              "assets/extensions/pi-auth/zoom-init.js" \
+              "assets/extensions/pi-auth/content.js"; do
+              if ! unzip -l "$apk_check" | grep -Fq "$required_asset"; then
+                echo "ERROR: Missing required APK asset in ${apk_check}: $required_asset" >&2
+                exit 1
+              fi
+            done
+          }
+
+          if [[ "${{ steps.targets.outputs.build_debug }}" == "true" ]]; then
+            verify_apk_dir "app/build/outputs/apk/debug" "dist-apk-debug" "debug"
+          fi
+
+          if [[ "${{ steps.targets.outputs.build_release }}" == "true" ]]; then
+            verify_apk_dir "app/build/outputs/apk/release" "dist-apk-release" "release"
+          fi
+
+      - name: Upload Debug APK artifact
+        id: upload_debug_apk
+        if: steps.targets.outputs.build_debug == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: pi-web-mobile-apk-arm64
-          path: dist-apk/
+          name: pi-web-mobile-apk-debug-arm64
+          path: dist-apk-debug/
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
 
-      - name: Verify uploaded artifact ID
+      - name: Verify uploaded Debug artifact ID
+        if: steps.targets.outputs.build_debug == 'true'
         shell: bash
         run: |
-          echo "Uploaded artifact-id=${{ steps.upload_apk.outputs.artifact-id }}"
-          echo "Uploaded artifact-url=${{ steps.upload_apk.outputs.artifact-url }}"
-          if [[ -z "${{ steps.upload_apk.outputs.artifact-id }}" ]]; then
-            echo "ERROR: actions/upload-artifact did not return an artifact-id!" >&2
+          echo "Uploaded debug artifact-id=${{ steps.upload_debug_apk.outputs.artifact-id }}"
+          echo "Uploaded debug artifact-url=${{ steps.upload_debug_apk.outputs.artifact-url }}"
+          if [[ -z "${{ steps.upload_debug_apk.outputs.artifact-id }}" ]]; then
+            echo "ERROR: actions/upload-artifact did not return a debug artifact-id!" >&2
+            exit 1
+          fi
+
+      - name: Upload Release APK artifact
+        id: upload_release_apk
+        if: steps.targets.outputs.build_release == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: pi-web-mobile-apk-release-arm64
+          path: dist-apk-release/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      - name: Verify uploaded Release artifact ID
+        if: steps.targets.outputs.build_release == 'true'
+        shell: bash
+        run: |
+          echo "Uploaded release artifact-id=${{ steps.upload_release_apk.outputs.artifact-id }}"
+          echo "Uploaded release artifact-url=${{ steps.upload_release_apk.outputs.artifact-url }}"
+          if [[ -z "${{ steps.upload_release_apk.outputs.artifact-id }}" ]]; then
+            echo "ERROR: actions/upload-artifact did not return a release artifact-id!" >&2
             exit 1
           fi
 
       - name: Publish GitHub Release on Tag
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') && steps.targets.outputs.build_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ github.ref_name }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist-apk/* --clobber
+            gh release upload "$TAG" dist-apk-release/* --clobber
           else
-            gh release create "$TAG" dist-apk/* \
+            gh release create "$TAG" dist-apk-release/* \
               --title "Pi-Web Mobile ${TAG}" \
-              --notes "ARM64-v8a Android APK built via GitHub Actions."
+              --notes "ARM64-v8a Android Release APK built via GitHub Actions."
           fi

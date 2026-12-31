@@ -315,7 +315,9 @@ fun WorkspaceScreen(
                     )
                 }
 
-                AnimatedVisibility(
+                // Fully-qualified top-level AnimatedVisibility avoids Kotlin @LayoutScopeMarker
+                // DSL_SCOPE_VIOLATION against outer ColumnScope.AnimatedVisibility inside BoxScope.
+                androidx.compose.animation.AnimatedVisibility(
                     visible = showStartupSplash,
                     enter = fadeIn(tween(150)),
                     exit = fadeOut(tween(280)),

@@ -3,7 +3,8 @@
  *
  * Responsibilities:
  * - Initializes the process-wide [AppContainer] dependency graph.
- * - Restores persisted language preference into [AppI18n] and refreshes system locale on config change.
+ * - Restores persisted language preference into [AppI18n] in the main process only
+ *   (avoiding DataStore file I/O inside GeckoView isolated child processes).
  * - Forwards Android [onTrimMemory] pressure signals to [AppContainer.webTabManager]
  *   so inactive GeckoSessions are hibernated only under critical memory pressure.
  */
@@ -25,12 +26,14 @@ class PiWebMobileApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        container = AppContainer(this)
         AppI18n.refreshSystemLocale()
-        appScope.launch {
-            runCatching {
-                val settings = container.preferencesStore.currentSettings()
-                AppI18n.setLanguageTag(settings.languageTag)
+        container = AppContainer(this)
+        if (isMainProcess()) {
+            appScope.launch {
+                runCatching {
+                    val settings = container.preferencesStore.currentSettings()
+                    AppI18n.setLanguageTag(settings.languageTag)
+                }
             }
         }
     }
@@ -45,5 +48,10 @@ class PiWebMobileApp : Application() {
         if (::container.isInitialized) {
             container.webTabManager.onTrimMemory(level)
         }
+    }
+
+    private fun isMainProcess(): Boolean {
+        val current = runCatching { getProcessName() }.getOrNull()
+        return current == null || current == packageName
     }
 }

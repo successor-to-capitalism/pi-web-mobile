@@ -37,7 +37,8 @@ enum class AppLocale(
     ;
 
     companion object {
-        val ordered: List<AppLocale> = entries
+        val ordered: List<AppLocale>
+            get() = entries
 
         fun fromTagOrNull(tag: String?): AppLocale? {
             val cleaned = tag?.trim().orEmpty()
@@ -99,7 +100,9 @@ enum class AppLocale(
                         add(defaultList.get(i).toLanguageTag())
                     }
                 }
-                add(Locale.getDefault().toLanguageTag())
+                runCatching { Locale.getDefault().toLanguageTag() }
+                    .getOrNull()
+                    ?.let { add(it) }
             }
             return resolveLanguageTags(tags)
         }

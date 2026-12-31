@@ -3,20 +3,41 @@
  *
  * Responsibilities:
  * - Initializes the process-wide [AppContainer] dependency graph.
+ * - Restores persisted language preference into [AppI18n] and refreshes system locale on config change.
  * - Forwards Android [onTrimMemory] pressure signals to [AppContainer.webTabManager]
  *   so inactive GeckoSessions are hibernated only under critical memory pressure.
  */
 package com.piwebmobile.app
 
 import android.app.Application
+import android.content.res.Configuration
+import com.piwebmobile.i18n.AppI18n
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class PiWebMobileApp : Application() {
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     lateinit var container: AppContainer
         private set
 
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        AppI18n.refreshSystemLocale()
+        appScope.launch {
+            runCatching {
+                val settings = container.preferencesStore.currentSettings()
+                AppI18n.setLanguageTag(settings.languageTag)
+            }
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        AppI18n.refreshSystemLocale()
     }
 
     override fun onTrimMemory(level: Int) {

@@ -57,24 +57,21 @@ import androidx.compose.ui.unit.dp
 import com.piwebmobile.app.AppContainer
 import com.piwebmobile.engine.OneTimeRootApplyResult
 import com.piwebmobile.engine.RootAuditState
+import com.piwebmobile.i18n.AppI18n
+import com.piwebmobile.i18n.LocalAppStrings
+import com.piwebmobile.i18n.fmt
 import com.piwebmobile.ui.theme.PiWebPalette
 import com.piwebmobile.ui.theme.piWebCardBorder
 import com.piwebmobile.ui.theme.piWebCardColors
 import kotlinx.coroutines.launch
 
-/**
- * Dual-path Keep-Alive Center:
- * - Persistent Root Risk Traffic Light (red warning if permanent `su` grant detected, green if clean)
- * - Base non-root layer (specialUse FGS, battery optimization exemption, WakeLock, Boot autostart)
- * - Path A (Recommended Default, Zero `su`): Copyable shell commands + Thanox / Scene / NoActive / Hail guide
- * - Path B (Optional One-Time `su`): Applies persistent settings once, then guides immediate revocation
- */
 @Composable
 fun KeepAliveCenterScreen(
     container: AppContainer,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val s = LocalAppStrings.current
     val scope = rememberCoroutineScope()
     val helper = container.keepAliveHelper
     val settings by container.preferencesStore.settingsFlow.collectAsState(initial = null)
@@ -88,7 +85,6 @@ fun KeepAliveCenterScreen(
 
     val pathAScript = remember(helper.packageName) { helper.buildPathAShellScript() }
 
-    // Probe persistent root status upon entering Keep-Alive Center
     LaunchedEffect(Unit) {
         ignoringBattery = helper.isIgnoringBatteryOptimizations()
         isAuditing = true
@@ -99,7 +95,7 @@ fun KeepAliveCenterScreen(
     fun copyToClipboard(label: String, text: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText(label, text))
-        Toast.makeText(context, "已复制保活脚本到剪贴板", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, AppI18n.strings().keepAliveCopiedScriptToast, Toast.LENGTH_SHORT).show()
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -112,10 +108,10 @@ fun KeepAliveCenterScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回设置")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = s.cdBackToSettings)
                     }
                     Text(
-                        text = "保活中心（路径 A / B 融合）",
+                        text = s.keepAliveHeaderTitle,
                         style = MaterialTheme.typography.titleMedium,
                     )
                 }
@@ -133,255 +129,250 @@ fun KeepAliveCenterScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-            // 1. Persistent Root Risk Traffic Light Card
-            val isDanger = rootAudit.state == RootAuditState.PERSISTENT_ROOT_DETECTED
-            val auditContainerColor = when (rootAudit.state) {
-                RootAuditState.PERSISTENT_ROOT_DETECTED -> PiWebPalette.DangerBg
-                RootAuditState.SAFE_NO_ROOT -> PiWebPalette.SuccessBg
-                RootAuditState.UNCHECKED -> PiWebPalette.BgPanel
-            }
-            val auditContentColor = when (rootAudit.state) {
-                RootAuditState.PERSISTENT_ROOT_DETECTED -> PiWebPalette.Danger
-                RootAuditState.SAFE_NO_ROOT -> PiWebPalette.Success
-                RootAuditState.UNCHECKED -> PiWebPalette.Text
-            }
-            val auditBorderColor = when (rootAudit.state) {
-                RootAuditState.PERSISTENT_ROOT_DETECTED -> PiWebPalette.DangerBorder
-                RootAuditState.SAFE_NO_ROOT -> PiWebPalette.SuccessBorder
-                RootAuditState.UNCHECKED -> PiWebPalette.Border
-            }
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = auditContainerColor,
-                    contentColor = auditContentColor,
-                ),
-                border = piWebCardBorder(auditBorderColor),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (isDanger) Icons.Default.Warning else Icons.Default.Security,
-                            contentDescription = null,
-                        )
-                        Text(
-                            text = when (rootAudit.state) {
-                                RootAuditState.PERSISTENT_ROOT_DETECTED -> "安全警告：检测到残余常驻 Root 权限"
-                                RootAuditState.SAFE_NO_ROOT -> "安全：本 App 无常驻 Root 权限"
-                                RootAuditState.UNCHECKED -> "正在自检 Root 授权状态..."
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    Text(rootAudit.detail, style = MaterialTheme.typography.bodySmall)
-                    if (isDanger) {
-                        Text(
-                            text = "风险说明：PRoot 容器内的 Node.js 与 AI Agent 进程和宿主 App 共享同一 Android UID。" +
-                                "若本 App 长期保有无交互 su 权限，容器内失控脚本可能直接提权操作整个系统。" +
-                                "请立即前往 Magisk / KernelSU / APatch 撤销 ${helper.packageName} 的 Root 授权！",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                    if (isAuditing) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            scope.launch {
-                                isAuditing = true
-                                ignoringBattery = helper.isIgnoringBatteryOptimizations()
-                                helper.auditPersistentRootGrant()
-                                isAuditing = false
-                            }
-                        },
-                        enabled = !isAuditing,
-                    ) {
-                        Text("重新检测 Root 授权状态")
-                    }
+                // 1. Persistent Root Risk Traffic Light Card
+                val isDanger = rootAudit.state == RootAuditState.PERSISTENT_ROOT_DETECTED
+                val auditContainerColor = when (rootAudit.state) {
+                    RootAuditState.PERSISTENT_ROOT_DETECTED -> PiWebPalette.DangerBg
+                    RootAuditState.SAFE_NO_ROOT -> PiWebPalette.SuccessBg
+                    RootAuditState.UNCHECKED -> PiWebPalette.BgPanel
                 }
-            }
+                val auditContentColor = when (rootAudit.state) {
+                    RootAuditState.PERSISTENT_ROOT_DETECTED -> PiWebPalette.Danger
+                    RootAuditState.SAFE_NO_ROOT -> PiWebPalette.Success
+                    RootAuditState.UNCHECKED -> PiWebPalette.Text
+                }
+                val auditBorderColor = when (rootAudit.state) {
+                    RootAuditState.PERSISTENT_ROOT_DETECTED -> PiWebPalette.DangerBorder
+                    RootAuditState.SAFE_NO_ROOT -> PiWebPalette.SuccessBorder
+                    RootAuditState.UNCHECKED -> PiWebPalette.Border
+                }
 
-            // 2. Base Non-Root Keep-Alive Layer
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = piWebCardColors(),
-                border = piWebCardBorder(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = auditContainerColor,
+                        contentColor = auditContentColor,
+                    ),
+                    border = piWebCardBorder(auditBorderColor),
                 ) {
-                    Text("基础保活层（免 Root，始终生效）", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "EngineService 已声明 specialUse 前台服务（规避 Android 15 dataSync 6 小时限制）并运行 5 秒 Basic Auth Watchdog。",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("忽略电池优化（Doze 白名单）", style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                text = if (ignoringBattery) "已加入系统白名单" else "尚未忽略电池优化（建议开启）",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (isDanger) Icons.Default.Warning else Icons.Default.Security,
+                                contentDescription = null,
                             )
+                            Text(
+                                text = when (rootAudit.state) {
+                                    RootAuditState.PERSISTENT_ROOT_DETECTED -> s.keepAliveAuditDangerTitle
+                                    RootAuditState.SAFE_NO_ROOT -> s.keepAliveAuditSafeTitle
+                                    RootAuditState.UNCHECKED -> s.keepAliveAuditCheckingTitle
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Text(rootAudit.detail, style = MaterialTheme.typography.bodySmall)
+                        if (isDanger) {
+                            Text(
+                                text = fmt(s.keepAliveAuditRiskDescFmt, "pkg" to helper.packageName),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                        if (isAuditing) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
                         OutlinedButton(
                             onClick = {
-                                runCatching {
-                                    context.startActivity(helper.createIgnoreBatteryOptimizationsIntent())
+                                scope.launch {
+                                    isAuditing = true
+                                    ignoringBattery = helper.isIgnoringBatteryOptimizations()
+                                    helper.auditPersistentRootGrant()
+                                    isAuditing = false
                                 }
                             },
+                            enabled = !isAuditing,
                         ) {
-                            Text("去设置")
+                            Text(s.keepAliveRecheckRootBtn)
                         }
-                    }
-
-                    HorizontalDivider()
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("持有 PARTIAL_WAKE_LOCK", style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                text = "熄屏期间保持 CPU 活跃以维持长对话流",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = settings?.keepWakeLock ?: true,
-                            onCheckedChange = { enabled ->
-                                scope.launch { container.preferencesStore.setKeepWakeLock(enabled) }
-                            },
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("开机自动拉起引擎", style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                text = "通过 BootReceiver 在设备重启后自动恢复服务",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = settings?.autoStartOnBoot ?: false,
-                            onCheckedChange = { enabled ->
-                                scope.launch { container.preferencesStore.setAutoStartOnBoot(enabled) }
-                            },
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            runCatching { context.startActivity(helper.createAppDetailsSettingsIntent()) }
-                        },
-                    ) {
-                        Text("打开系统应用详情（设置无限制后台/自启动）")
                     }
                 }
-            }
 
-            // 3. Path A: Recommended Default (Zero su)
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = piWebCardColors(),
-                border = piWebCardBorder(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                // 2. Base Non-Root Keep-Alive Layer
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = piWebCardColors(),
+                    border = piWebCardBorder(),
                 ) {
-                    Text("路径 A（默认推荐 · 零 su）：外部工具持久化保活指南", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "本 App 全程保持普通 Android UID，不申请 Root。请复制以下整段持久化命令，粘贴到您信任的 MT 管理器终端 / Termux(su) / ADB / Shizuku 中执行一次即可：",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Surface(
-                        color = PiWebPalette.BgPanel,
-                        border = piWebCardBorder(),
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.fillMaxWidth(),
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        Text(s.keepAliveBaseLayerTitle, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = pathAScript,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            modifier = Modifier.padding(10.dp),
+                            text = s.keepAliveBaseLayerDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(s.keepAliveDozeTitle, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = if (ignoringBattery) s.keepAliveDozeGranted else s.keepAliveDozeNotGranted,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(helper.createIgnoreBatteryOptimizationsIntent())
+                                    }
+                                },
+                            ) {
+                                Text(s.keepAliveGoSettingsBtn)
+                            }
+                        }
+
+                        HorizontalDivider()
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(s.keepAliveWakeLockTitle, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = s.keepAliveWakeLockDesc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = settings?.keepWakeLock ?: true,
+                                onCheckedChange = { enabled ->
+                                    scope.launch { container.preferencesStore.setKeepWakeLock(enabled) }
+                                },
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(s.keepAliveBootAutoStartTitle, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = s.keepAliveBootAutoStartDesc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = settings?.autoStartOnBoot ?: false,
+                                onCheckedChange = { enabled ->
+                                    scope.launch { container.preferencesStore.setAutoStartOnBoot(enabled) }
+                                },
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                runCatching { context.startActivity(helper.createAppDetailsSettingsIntent()) }
+                            },
+                        ) {
+                            Text(s.keepAliveOpenAppDetailsBtn)
+                        }
+                    }
+                }
+
+                // 3. Path A: Recommended Default (Zero su)
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = piWebCardColors(),
+                    border = piWebCardBorder(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(s.keepAlivePathATitle, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = s.keepAlivePathADesc,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Surface(
+                            color = PiWebPalette.BgPanel,
+                            border = piWebCardBorder(),
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = pathAScript,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        }
+                        Button(
+                            onClick = { copyToClipboard("Pi-Web Keep-Alive Script", pathAScript) },
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null)
+                            Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+                            Text(s.keepAliveCopyScriptBtn)
+                        }
+
+                        HorizontalDivider()
+                        Text(s.keepAliveExternalToolsTitle, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = fmt(s.keepAliveExternalToolsGuideFmt, "pkg" to helper.packageName),
+                            style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    Button(
-                        onClick = { copyToClipboard("Pi-Web Keep-Alive Script", pathAScript) },
-                    ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = null)
-                        Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-                        Text("一键复制整段 Shell 脚本")
-                    }
-
-                    HorizontalDivider()
-                    Text("外部 Root 保活工具配置建议", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        text = "• Thanox（灭霸）：在「后台启动/后台限制/乖巧模式/移花接木」中将 ${helper.packageName} 设为允许后台运行与进程锁定，不要勾选智能冻结。\n" +
-                            "• Scene：在「应用偏见/后台管理」中将本 App 设为白名单与后台常驻。\n" +
-                            "• NoActive / 墓碑（Tombstone）：将 ${helper.packageName} 加入永不冻结白名单，避免切后台后 PRoot/Node 被 SIGSTOP 挂起。\n" +
-                            "• Hail（雹）：确保本 App 未加入冻结列表。",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
                 }
-            }
 
-            // 4. Path B: Optional One-Time su (Revoke Immediately)
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = piWebCardColors(PiWebPalette.BgSubtle),
-                border = piWebCardBorder(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                // 4. Path B: Optional One-Time su (Revoke Immediately)
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = piWebCardColors(PiWebPalette.BgSubtle),
+                    border = piWebCardBorder(),
                 ) {
-                    Text("路径 B（可选）：一次性应用 Root 保活配置（用完即撤）", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "若已 Root 且希望省去手动复制命令，可点击下方按钮一次性写入上述持久化参数（Phantom Process Killer 解限、Doze 白名单与 AppOps；绝不启动常驻 Root 守护或 oom_score_adj 轮询）。执行完成后请立刻撤销本 App 的 Root 授权。",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    if (isApplyingPathB) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                    Button(
-                        onClick = { showPathBConfirmDialog = true },
-                        enabled = !isApplyingPathB,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.tertiary,
-                            contentColor = MaterialTheme.colorScheme.onTertiary,
-                        ),
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text("一次性自动执行持久化保活命令")
+                        Text(s.keepAlivePathBTitle, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = s.keepAlivePathBDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        if (isApplyingPathB) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        Button(
+                            onClick = { showPathBConfirmDialog = true },
+                            enabled = !isApplyingPathB,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.tertiary,
+                                contentColor = MaterialTheme.colorScheme.onTertiary,
+                            ),
+                        ) {
+                            Text(s.keepAlivePathBRunBtn)
+                        }
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(64.dp))
+                Spacer(modifier = Modifier.height(64.dp))
             }
         }
     }
@@ -389,13 +380,8 @@ fun KeepAliveCenterScreen(
     if (showPathBConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showPathBConfirmDialog = false },
-            title = { Text("确认执行一次性 Root 配置？") },
-            text = {
-                Text(
-                    "即将通过 su 执行 9 条持久化系统解限命令（与路径 A 脚本完全一致）。\n\n" +
-                        "安全提示：若 Root 管理器支持“仅本次允许”，请优先选择“仅本次”；若授予了永久权限，执行完毕后请务必立即撤销！",
-                )
-            },
+            title = { Text(s.keepAlivePathBConfirmTitle) },
+            text = { Text(s.keepAlivePathBConfirmText) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -409,12 +395,12 @@ fun KeepAliveCenterScreen(
                         }
                     },
                 ) {
-                    Text("确认执行")
+                    Text(s.keepAlivePathBConfirmBtn)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showPathBConfirmDialog = false }) {
-                    Text("取消")
+                    Text(s.cancel)
                 }
             },
         )
@@ -425,12 +411,12 @@ fun KeepAliveCenterScreen(
         AlertDialog(
             onDismissRequest = { pathBResult = null },
             title = {
-                Text(if (applied.success) "持久化保活配置已写入 — 请立即撤销 Root" else "执行完成（部分命令返回非零）")
+                Text(if (applied.success) s.keepAlivePathBResultSuccessTitle else s.keepAlivePathBResultPartialTitle)
             },
             text = {
                 SelectionContainer {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("退出码：${applied.exitCode}")
+                        Text(fmt(s.keepAliveExitCodeFmt, "code" to applied.exitCode))
                         if (applied.stderr.isNotBlank()) {
                             Text(
                                 text = applied.stderr.take(400),
@@ -439,15 +425,12 @@ fun KeepAliveCenterScreen(
                         }
                         HorizontalDivider()
                         Text(
-                            text = "请立即前往 Root 管理器撤销 ${helper.packageName} 的 Root 授权：",
+                            text = fmt(s.keepAliveRevokeHeaderFmt, "pkg" to helper.packageName),
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Text(
-                            text = "• Magisk：打开 Magisk -> 超级用户 -> 关闭 Pi-Web Mobile 开关\n" +
-                                "• KernelSU：打开 KernelSU -> 超级用户 -> 找到 Pi-Web Mobile -> 关闭超级用户权限\n" +
-                                "• APatch：打开 APatch -> 超级用户 -> 找到 Pi-Web Mobile -> 取消授予 Root 权限\n\n" +
-                                "撤销后点击下方按钮复检，顶部卡片变绿即表示已回归零 Root 安全状态。",
+                            text = s.keepAliveRevokeSteps,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -464,12 +447,12 @@ fun KeepAliveCenterScreen(
                         }
                     },
                 ) {
-                    Text("我已撤销，重新检测 Root 状态")
+                    Text(s.keepAliveRevokeRecheckBtn)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { pathBResult = null }) {
-                    Text("稍后")
+                    Text(s.later)
                 }
             },
         )

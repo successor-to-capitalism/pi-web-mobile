@@ -14,6 +14,8 @@ import android.net.Uri
 import android.os.StatFs
 import com.piwebmobile.data.InstalledRootfsMeta
 import com.piwebmobile.data.PreferencesStore
+import com.piwebmobile.i18n.AppI18n
+import com.piwebmobile.i18n.fmt
 import id.or.oo.pr.engine.PdnEvent
 import id.or.oo.pr.engine.PdnListener
 import java.io.BufferedInputStream
@@ -255,8 +257,11 @@ class RootfsManager(
             DetectedArchiveKind.UNKNOWN -> {
                 val preview = readHeaderDiagnostic(sourceFile)
                 throw IOException(
-                    "不支持的 Rootfs 文件格式（大小 ${sourceFile.length()} 字节，$preview）。" +
-                        "请先解压并选择 .tar.xz / .tar.gz / .tar 格式的 Rootfs 归档文件。"
+                    fmt(
+                        AppI18n.strings().rootfsUnsupportedFormatFmt,
+                        "size" to sourceFile.length(),
+                        "preview" to preview,
+                    )
                 )
             }
         }
@@ -297,15 +302,16 @@ class RootfsManager(
     }
 
     private fun readHeaderDiagnostic(file: File): String {
+        val s = AppI18n.strings()
         val buf = ByteArray(24)
         val n = runCatching { FileInputStream(file).use { it.read(buf) } }.getOrDefault(0)
-        if (n <= 0) return "空文件"
+        if (n <= 0) return s.rootfsEmptyFile
         val hex = buf.take(n.coerceAtMost(12)).joinToString(" ") { "%02X".format(it) }
         val ascii = buf.take(n).map { b ->
             val c = b.toInt() and 0xFF
             if (c in 32..126) c.toChar() else '.'
         }.joinToString("")
-        return "文件头 HEX=[$hex] ASCII=\"$ascii\""
+        return fmt(s.rootfsHeaderDiagFmt, "hex" to hex, "ascii" to ascii)
     }
 
     private suspend fun downloadWithResume(manifest: RootfsManifest): File {
@@ -464,7 +470,7 @@ class RootfsManager(
                     "falling back to XZInputStream -> plain tar..."
             )
             cleanupInstanceIfExists(stagingAlias)
-            _state.value = RootfsInstallState.Extracting("decompressing-xz", "使用 XZInputStream 预解压 .tar.xz...")
+            _state.value = RootfsInstallState.Extracting("decompressing-xz", AppI18n.strings().rootfsDecompressingXz)
             val plainTar = File(downloadCacheDir, "fallback-rootfs.tar")
             try {
                 val tarSha = decompressXzToPlainTar(archiveFile, plainTar)
@@ -484,7 +490,7 @@ class RootfsManager(
 
         if (!runtime.isRootfsInstalled(stagingAlias)) {
             cleanupInstanceIfExists(stagingAlias)
-            throw IOException("Rootfs 解压完成但缺少关键文件（node 或 pi-mobile-boot.sh），请检查归档完整性。")
+            throw IOException(AppI18n.strings().rootfsMissingBinaries)
         }
 
         runtime.ensureGuestNetworkFiles(stagingAlias)

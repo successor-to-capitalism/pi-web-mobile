@@ -1,8 +1,9 @@
 /**
  * First-launch initialization wizard and engine diagnostic console.
  *
- * Checks ARM64 ABI and free space, downloads/imports Rootfs (supporting `.tar.xz`/`.tar.gz`/`.tar`),
- * displays smoke-test & Basic Auth status, and provides selectable/copyable logs and errors.
+ * Includes language selection, checks ARM64 ABI and free space, downloads/imports Rootfs
+ * (supporting `.tar.xz`/`.tar.gz`/`.tar`), displays Basic Auth status, and provides
+ * selectable/copyable logs and errors.
  */
 package com.piwebmobile.ui.wizard
 
@@ -53,6 +54,11 @@ import com.piwebmobile.engine.EnginePhase
 import com.piwebmobile.engine.EngineService
 import com.piwebmobile.engine.EngineStateHolder
 import com.piwebmobile.engine.RootfsInstallState
+import com.piwebmobile.i18n.AppI18n
+import com.piwebmobile.i18n.LANGUAGE_TAG_AUTO
+import com.piwebmobile.i18n.LocalAppStrings
+import com.piwebmobile.i18n.fmt
+import com.piwebmobile.ui.common.LanguageSelectorCard
 import com.piwebmobile.ui.theme.PiWebPalette
 import com.piwebmobile.ui.theme.piWebCardBorder
 import com.piwebmobile.ui.theme.piWebCardColors
@@ -64,6 +70,7 @@ fun BootWizardScreen(
     onReadyContinue: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val s = LocalAppStrings.current
     val scope = rememberCoroutineScope()
     val settings by container.preferencesStore.settingsFlow.collectAsState(initial = null)
     val installState by container.rootfsManager.state.collectAsState()
@@ -90,7 +97,7 @@ fun BootWizardScreen(
     fun copyText(label: String, text: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText(label, text))
-        Toast.makeText(context, "已复制到剪贴板", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, AppI18n.strings().copiedToClipboard, Toast.LENGTH_SHORT).show()
     }
 
     val safPicker = rememberLauncherForActivityResult(
@@ -122,8 +129,19 @@ fun BootWizardScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = "Pi-Web Mobile 初始化与引擎控制台",
+                    text = s.wizardTitle,
                     style = MaterialTheme.typography.headlineSmall,
+                )
+
+                // 0. Language Selector Card
+                LanguageSelectorCard(
+                    selectedLanguageTag = settings?.languageTag ?: LANGUAGE_TAG_AUTO,
+                    onSelectLanguageTag = { tag ->
+                        AppI18n.setLanguageTag(tag)
+                        scope.launch {
+                            container.preferencesStore.setLanguageTag(tag)
+                        }
+                    },
                 )
 
                 // 1. Environment Check Card
@@ -133,10 +151,23 @@ fun BootWizardScreen(
                     border = piWebCardBorder(),
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("1. 运行环境检查", style = MaterialTheme.typography.titleMedium)
-                        Text("架构支持：${if (isArm64) "arm64-v8a (OK)" else "不支持 (${Build.SUPPORTED_ABIS.joinToString()})"}")
-                        Text("私有目录可用空间：${"%.2f".format(freeGb)} GB（建议 >= 2.00 GB）")
-                        Text("Rootfs 状态：${if (isInstalled) "已安装 (${settings?.rootfsMeta?.rootfsVersion?.ifEmpty { "debian-pi" }})" else "未安装"}")
+                        Text(s.wizardStep1Title, style = MaterialTheme.typography.titleMedium)
+                        val archStatus = if (isArm64) {
+                            "arm64-v8a (OK)"
+                        } else {
+                            fmt(s.wizardArchUnsupportedFmt, "abis" to Build.SUPPORTED_ABIS.joinToString())
+                        }
+                        Text(fmt(s.wizardArchSupportFmt, "status" to archStatus))
+                        Text(fmt(s.wizardFreeSpaceFmt, "gb" to "%.2f".format(freeGb)))
+                        val rootfsStatus = if (isInstalled) {
+                            fmt(
+                                s.wizardRootfsInstalledFmt,
+                                "version" to (settings?.rootfsMeta?.rootfsVersion?.ifEmpty { "debian-pi" } ?: "debian-pi"),
+                            )
+                        } else {
+                            s.wizardRootfsNotInstalled
+                        }
+                        Text(fmt(s.wizardRootfsStatusFmt, "status" to rootfsStatus))
                         if (settings?.rootfsMeta?.nodeVersion?.isNotEmpty() == true) {
                             Text("Node: ${settings?.rootfsMeta?.nodeVersion} · pi-web: ${settings?.rootfsMeta?.piWebVersion}")
                         }
@@ -150,12 +181,12 @@ fun BootWizardScreen(
                     border = piWebCardBorder(),
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("2. 获取 Debian Bookworm ARM64 Rootfs", style = MaterialTheme.typography.titleMedium)
+                        Text(s.wizardStep2Title, style = MaterialTheme.typography.titleMedium)
                         DisableSelection {
                             OutlinedTextField(
                                 value = manifestUrlInput,
                                 onValueChange = { manifestUrlInput = it },
-                                label = { Text("GitHub Releases manifest.json URL") },
+                                label = { Text(s.wizardManifestUrlLabel) },
                                 placeholder = { Text("https://github.com/<owner>/<repo>/releases/latest/download/manifest.json") },
                                 singleLine = true,
                                 enabled = !isBusy,
@@ -163,7 +194,7 @@ fun BootWizardScreen(
                             )
                         }
                         Text(
-                            text = "支持直接导入 .tar.xz / .tar.gz / .tar 格式的 Rootfs 归档文件。",
+                            text = s.wizardArchiveFormatHint,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -184,13 +215,13 @@ fun BootWizardScreen(
                                 },
                                 enabled = !isBusy && isArm64 && manifestUrlInput.trim().startsWith("http"),
                             ) {
-                                Text(if (isInstalled) "在线更新 Rootfs" else "下载并安装")
+                                Text(if (isInstalled) s.wizardUpdateRootfsOnline else s.wizardDownloadAndInstall)
                             }
                             OutlinedButton(
                                 onClick = { safPicker.launch(arrayOf("*/*")) },
                                 enabled = !isBusy && isArm64,
                             ) {
-                                Text("本地导入 .tar.xz")
+                                Text(s.wizardImportLocalTarXz)
                             }
                         }
 
@@ -208,44 +239,59 @@ fun BootWizardScreen(
                     border = piWebCardBorder(),
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("3. 底座引擎与 PI_WEB_PASSWORD 鉴权状态", style = MaterialTheme.typography.titleMedium)
-                        Text("阶段：${engineStatus.phase} · ${engineStatus.detail}")
+                        Text(s.wizardStep3Title, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "PID: ${engineStatus.pid ?: "-"} · 内存: ${engineStatus.memoryMb?.let { "$it MB" } ?: "-"} · 自动恢复次数: ${engineStatus.restartCount}"
+                            fmt(
+                                s.wizardEnginePhaseFmt,
+                                "phase" to engineStatus.phase,
+                                "detail" to engineStatus.detail,
+                            ),
                         )
                         Text(
-                            "Basic Auth 探活：${if (engineStatus.lastAuthProbeOk) "通过" else "未就绪"} · 无凭据拦截：${
-                                when (engineStatus.unauthenticatedRejectedOk) {
-                                    true -> "已拦截 (安全)"
-                                    false -> "未拦截 (异常)"
-                                    null -> "待检测"
-                                }
-                            }"
+                            fmt(
+                                s.wizardEngineMetricsFmt,
+                                "pid" to (engineStatus.pid ?: "-"),
+                                "mem" to (engineStatus.memoryMb?.let { "$it MB" } ?: "-"),
+                                "restarts" to engineStatus.restartCount,
+                            ),
+                        )
+                        val probeLabel = if (engineStatus.lastAuthProbeOk) s.wizardProbeOk else s.wizardProbeNotReady
+                        val rejectLabel = when (engineStatus.unauthenticatedRejectedOk) {
+                            true -> s.wizardUnauthRejected
+                            false -> s.wizardUnauthNotRejected
+                            null -> s.wizardUnauthPending
+                        }
+                        Text(
+                            fmt(
+                                s.wizardAuthStatusFmt,
+                                "probe" to probeLabel,
+                                "reject" to rejectLabel,
+                            ),
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = { EngineService.start(context) },
                                 enabled = isInstalled && !isBusy,
                             ) {
-                                Text("启动引擎")
+                                Text(s.wizardStartEngine)
                             }
                             OutlinedButton(
                                 onClick = { EngineService.restart(context) },
                                 enabled = isInstalled && !isBusy,
                             ) {
-                                Text("重启")
+                                Text(s.restart)
                             }
                             OutlinedButton(
                                 onClick = { EngineService.stop(context) },
                                 enabled = engineStatus.phase != EnginePhase.STOPPED,
                             ) {
-                                Text("停止")
+                                Text(s.stop)
                             }
                             OutlinedButton(
                                 onClick = { EngineService.probeNow(context) },
                                 enabled = engineStatus.phase == EnginePhase.RUNNING,
                             ) {
-                                Text("鉴权自检")
+                                Text(s.wizardAuthSelfCheck)
                             }
                         }
                         if (engineStatus.phase == EnginePhase.RUNNING) {
@@ -253,7 +299,7 @@ fun BootWizardScreen(
                                 onClick = onReadyContinue,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text("进入 GeckoView 多标签工作区")
+                                Text(s.wizardEnterWorkspace)
                             }
                         }
                     }
@@ -267,7 +313,7 @@ fun BootWizardScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         val displayLogs = if (recentLogs.isEmpty()) {
-                            "(暂无日志)"
+                            s.wizardNoLogs
                         } else {
                             recentLogs.takeLast(80).joinToString("\n")
                         }
@@ -277,7 +323,7 @@ fun BootWizardScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "Engine Logs (可长按选中或一键复制)",
+                                text = s.wizardEngineLogsTitle,
                                 style = MaterialTheme.typography.titleMedium,
                                 modifier = Modifier.weight(1f),
                             )
@@ -285,7 +331,7 @@ fun BootWizardScreen(
                                 onClick = { copyText("Engine Logs", displayLogs) },
                                 enabled = recentLogs.isNotEmpty(),
                             ) {
-                                Text("复制日志")
+                                Text(s.wizardCopyLogs)
                             }
                         }
                         HorizontalDivider()
@@ -307,11 +353,12 @@ private fun InstallProgressSection(
     state: RootfsInstallState,
     onCopyError: (String) -> Unit,
 ) {
+    val s = LocalAppStrings.current
     when (state) {
         RootfsInstallState.Idle -> Unit
         is RootfsInstallState.FetchingManifest -> {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            Text("正在拉取 manifest.json...")
+            Text(s.wizardFetchingManifest)
         }
 
         is RootfsInstallState.Downloading -> {
@@ -320,10 +367,24 @@ private fun InstallProgressSection(
                 LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
                 val mbDone = state.downloadedBytes / (1024.0 * 1024.0)
                 val mbTotal = state.totalBytes / (1024.0 * 1024.0)
-                Text("${if (state.resumed) "断点续传中" else "下载中"}：${"%.1f".format(mbDone)} / ${"%.1f".format(mbTotal)} MB (${(fraction * 100).toInt()}%)")
+                val mode = if (state.resumed) s.wizardResumingDownload else s.wizardDownloading
+                Text(
+                    fmt(
+                        s.wizardDownloadProgressFmt,
+                        "mode" to mode,
+                        "done" to "%.1f".format(mbDone),
+                        "total" to "%.1f".format(mbTotal),
+                        "percent" to (fraction * 100).toInt(),
+                    ),
+                )
             } else {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                Text("已读取 ${"%.1f".format(state.downloadedBytes / (1024.0 * 1024.0))} MB...")
+                Text(
+                    fmt(
+                        s.wizardDownloadedUnknownFmt,
+                        "done" to "%.1f".format(state.downloadedBytes / (1024.0 * 1024.0)),
+                    ),
+                )
             }
         }
 
@@ -334,12 +395,23 @@ private fun InstallProgressSection(
 
         is RootfsInstallState.Extracting -> {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            Text("解压阶段：${state.stage} ${state.detail}".trim())
+            Text(
+                fmt(
+                    s.wizardExtractingFmt,
+                    "stage" to state.stage,
+                    "detail" to state.detail,
+                ).trim(),
+            )
         }
 
         is RootfsInstallState.Ready -> {
             Text(
-                text = "安装完成：${state.meta.rootfsVersion} (Node ${state.meta.nodeVersion}, pi-web ${state.meta.piWebVersion})",
+                text = fmt(
+                    s.wizardInstallReadyFmt,
+                    "version" to state.meta.rootfsVersion,
+                    "node" to state.meta.nodeVersion,
+                    "piWeb" to state.meta.piWebVersion,
+                ),
                 color = MaterialTheme.colorScheme.primary,
             )
         }
@@ -347,11 +419,11 @@ private fun InstallProgressSection(
         is RootfsInstallState.Failed -> {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "失败：${state.message}",
+                    text = fmt(s.wizardInstallFailedFmt, "message" to state.message),
                     color = MaterialTheme.colorScheme.error,
                 )
                 TextButton(onClick = { onCopyError(state.message) }) {
-                    Text("复制报错信息")
+                    Text(s.wizardCopyError)
                 }
             }
         }

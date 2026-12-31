@@ -106,12 +106,13 @@ import com.piwebmobile.browser.MAX_TAB_LABEL_CHARS
 import com.piwebmobile.browser.WebTabUiState
 import com.piwebmobile.browser.trimTabLabel
 import com.piwebmobile.data.MAX_FLOATING_CONTROLS_RATIO
+import com.piwebmobile.i18n.LocalAppStrings
+import com.piwebmobile.i18n.fmt
 import com.piwebmobile.ui.theme.PiWebPalette
 import kotlinx.coroutines.delay
 
 private const val HIDE_CONTROLS_DURATION_MS = 15_000L
 private const val DRAG_HOLD_TIMEOUT_MS = 8_000L
-private const val DRAG_HINT_TEXT = "长按8s可以拖动小圆钮"
 private const val TRIGGER_HEIGHT_DP = 38f
 private const val BASE_BOTTOM_MARGIN_DP = 10f
 
@@ -407,6 +408,7 @@ fun FloatingWorkspaceControlsOverlay(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                val strings = LocalAppStrings.current
                                 val tabsOpen = expandedPanel == FloatingPanel.TABS
                                 FloatingPillTrigger(
                                     active = tabsOpen,
@@ -416,7 +418,7 @@ fun FloatingWorkspaceControlsOverlay(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Layers,
-                                        contentDescription = "切换标签页",
+                                        contentDescription = strings.cdSwitchTabs,
                                         modifier = Modifier.size(16.dp),
                                         tint = if (tabsOpen) PiWebPalette.Accent else PiWebPalette.Text,
                                     )
@@ -439,7 +441,7 @@ fun FloatingWorkspaceControlsOverlay(
                                 ) {
                                     Icon(
                                         imageVector = if (actionsOpen) Icons.Default.Close else Icons.Default.GridView,
-                                        contentDescription = "功能菜单",
+                                        contentDescription = strings.cdActionsMenu,
                                         modifier = Modifier.size(18.dp),
                                         tint = if (actionsOpen) PiWebPalette.Accent else PiWebPalette.Text,
                                     )
@@ -526,13 +528,14 @@ private fun ActionsVerticalColumn(
     onRestartEngine: () -> Unit,
     onHideControls: () -> Unit,
 ) {
+    val s = LocalAppStrings.current
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = PiWebPalette.Bg,
         border = BorderStroke(1.dp, PiWebPalette.Border),
         shadowElevation = 0.dp,
         modifier = Modifier
-            .width(156.dp)
+            .width(172.dp)
             .heightIn(max = maxMenuHeight),
     ) {
         Column(
@@ -551,20 +554,20 @@ private fun ActionsVerticalColumn(
             if (supportsSplitScreen) {
                 CompactActionRow(
                     icon = Icons.Default.ViewSidebar,
-                    label = "分屏",
+                    label = s.actionSplit,
                     selected = currentSection == WorkspaceSection.SPLIT,
                     onClick = { onSelectSection(WorkspaceSection.SPLIT) },
                 )
             }
             CompactActionRow(
                 icon = Icons.Default.Terminal,
-                label = "终端",
+                label = s.actionTerminal,
                 selected = currentSection == WorkspaceSection.TERMINAL,
                 onClick = { onSelectSection(WorkspaceSection.TERMINAL) },
             )
             CompactActionRow(
                 icon = Icons.Default.Settings,
-                label = "文件/设置",
+                label = s.actionSettings,
                 selected = currentSection == WorkspaceSection.SETTINGS,
                 onClick = { onSelectSection(WorkspaceSection.SETTINGS) },
             )
@@ -576,25 +579,25 @@ private fun ActionsVerticalColumn(
 
             CompactActionRow(
                 icon = Icons.Default.Add,
-                label = "新建标签",
+                label = s.actionNewTab,
                 selected = false,
                 onClick = onNewTab,
             )
             CompactActionRow(
                 icon = Icons.Default.Refresh,
-                label = "刷新页面",
+                label = s.actionReload,
                 selected = false,
                 onClick = onReload,
             )
             CompactActionRow(
                 icon = Icons.Default.RestartAlt,
-                label = "重启引擎",
+                label = s.actionRestartEngine,
                 selected = false,
                 onClick = onRestartEngine,
             )
             CompactActionRow(
                 icon = Icons.Default.VisibilityOff,
-                label = "隐藏双按钮15s",
+                label = s.actionHideControls15s,
                 selected = false,
                 onClick = onHideControls,
             )
@@ -648,6 +651,7 @@ private fun SessionTabsMenu(
     onRequestRename: (WebTabUiState) -> Unit,
     onCloseTab: (String) -> Unit,
 ) {
+    val s = LocalAppStrings.current
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = PiWebPalette.Bg,
@@ -671,7 +675,7 @@ private fun SessionTabsMenu(
                         .padding(horizontal = 10.dp, vertical = 10.dp),
                 ) {
                     Text(
-                        text = "新会话",
+                        text = s.newSession,
                         fontSize = 13.sp,
                         color = PiWebPalette.TextMuted,
                         maxLines = 1,
@@ -713,7 +717,7 @@ private fun SessionTabsMenu(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Edit,
-                                contentDescription = "重命名标签",
+                                contentDescription = s.cdRenameTab,
                                 modifier = Modifier.size(15.dp),
                                 tint = PiWebPalette.TextMuted,
                             )
@@ -724,7 +728,7 @@ private fun SessionTabsMenu(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
-                                contentDescription = "关闭标签",
+                                contentDescription = s.cdCloseTab,
                                 modifier = Modifier.size(15.dp),
                                 tint = PiWebPalette.TextMuted,
                             )
@@ -738,8 +742,9 @@ private fun SessionTabsMenu(
 
 @Composable
 private fun MenuDragHintHeader() {
+    val s = LocalAppStrings.current
     Text(
-        text = DRAG_HINT_TEXT,
+        text = s.dragHintText,
         fontSize = 9.sp,
         lineHeight = 11.sp,
         color = PiWebPalette.TextDim,
@@ -757,6 +762,7 @@ private fun RenameTabDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
+    val s = LocalAppStrings.current
     var input by remember(tab.id) {
         mutableStateOf(tab.customName.orEmpty())
     }
@@ -769,7 +775,7 @@ private fun RenameTabDialog(
         containerColor = PiWebPalette.Bg,
         title = {
             Text(
-                text = "重命名标签",
+                text = s.renameTabTitle,
                 style = MaterialTheme.typography.titleMedium,
                 color = PiWebPalette.Text,
             )
@@ -789,15 +795,20 @@ private fun RenameTabDialog(
                     singleLine = true,
                     placeholder = {
                         Text(
-                            text = "留空保存恢复显示最后一句",
+                            text = s.renameTabPlaceholder,
                             fontSize = 13.sp,
                             color = PiWebPalette.TextDim,
                         )
                     },
                     supportingText = {
-                        val fallbackHint = tab.lastUserSentence.ifBlank { "新会话" }
+                        val fallbackHint = tab.lastUserSentence.ifBlank { s.newSession }
                         Text(
-                            text = "$currentLength/$MAX_TAB_LABEL_CHARS · 留空恢复：$fallbackHint",
+                            text = fmt(
+                                s.renameTabSupportingFmt,
+                                "current" to currentLength,
+                                "max" to MAX_TAB_LABEL_CHARS,
+                                "fallback" to fallbackHint,
+                            ),
                             color = PiWebPalette.TextMuted,
                         )
                     },
@@ -807,18 +818,18 @@ private fun RenameTabDialog(
         },
         confirmButton = {
             TextButton(onClick = { onConfirm(input) }) {
-                Text("保存")
+                Text(s.save)
             }
         },
         dismissButton = {
             Row {
                 if (input.isNotEmpty()) {
                     TextButton(onClick = { input = "" }) {
-                        Text("清空", color = PiWebPalette.TextMuted)
+                        Text(s.clear, color = PiWebPalette.TextMuted)
                     }
                 }
                 TextButton(onClick = onDismiss) {
-                    Text("取消", color = PiWebPalette.TextMuted)
+                    Text(s.cancel, color = PiWebPalette.TextMuted)
                 }
             }
         },

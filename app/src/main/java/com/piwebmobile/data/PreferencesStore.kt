@@ -14,6 +14,8 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.piwebmobile.BuildConfig
+import com.piwebmobile.i18n.AppLocale
+import com.piwebmobile.i18n.LANGUAGE_TAG_AUTO
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -75,6 +77,7 @@ data class AppSettings(
     val floatingControlsPortraitRatio: Float = 0f,
     val orientationMode: ScreenOrientationMode = ScreenOrientationMode.FREE,
     val webZoomPercent: Int = DEFAULT_WEB_ZOOM_PERCENT,
+    val languageTag: String = LANGUAGE_TAG_AUTO,
 )
 
 class PreferencesStore(context: Context) {
@@ -98,6 +101,7 @@ class PreferencesStore(context: Context) {
         val FLOATING_CONTROLS_PORTRAIT_RATIO = floatPreferencesKey("floating_controls_portrait_ratio")
         val SCREEN_ORIENTATION_MODE = stringPreferencesKey("screen_orientation_mode")
         val WEB_ZOOM_PERCENT = intPreferencesKey("web_zoom_percent")
+        val APP_LANGUAGE_TAG = stringPreferencesKey("app_language_tag")
     }
 
     val settingsFlow: Flow<AppSettings> = dataStore.data.map { prefs ->
@@ -125,6 +129,7 @@ class PreferencesStore(context: Context) {
                 ?: ScreenOrientationMode.FREE,
             webZoomPercent = (prefs[Keys.WEB_ZOOM_PERCENT] ?: DEFAULT_WEB_ZOOM_PERCENT)
                 .coerceIn(MIN_WEB_ZOOM_PERCENT, MAX_WEB_ZOOM_PERCENT),
+            languageTag = AppLocale.fromTagOrNull(prefs[Keys.APP_LANGUAGE_TAG])?.tag ?: LANGUAGE_TAG_AUTO,
         )
     }
 
@@ -195,6 +200,13 @@ class PreferencesStore(context: Context) {
     suspend fun setWebZoomPercent(percent: Int) {
         dataStore.edit {
             it[Keys.WEB_ZOOM_PERCENT] = percent.coerceIn(MIN_WEB_ZOOM_PERCENT, MAX_WEB_ZOOM_PERCENT)
+        }
+    }
+
+    suspend fun setLanguageTag(tag: String) {
+        val normalized = AppLocale.fromTagOrNull(tag)?.tag ?: LANGUAGE_TAG_AUTO
+        dataStore.edit {
+            it[Keys.APP_LANGUAGE_TAG] = normalized
         }
     }
 }

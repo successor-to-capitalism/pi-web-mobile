@@ -64,6 +64,10 @@ import com.piwebmobile.engine.EnginePhase
 import com.piwebmobile.engine.EngineService
 import com.piwebmobile.engine.EngineStateHolder
 import com.piwebmobile.engine.RootAuditState
+import com.piwebmobile.i18n.AppI18n
+import com.piwebmobile.i18n.LocalAppLocale
+import com.piwebmobile.i18n.LocalAppStrings
+import com.piwebmobile.i18n.fmt
 import com.piwebmobile.terminal.TerminalTabKind
 import com.piwebmobile.ui.settings.SettingsScreen
 import com.piwebmobile.ui.terminal.TerminalScreen
@@ -82,6 +86,8 @@ fun WorkspaceScreen(
     container: AppContainer,
 ) {
     val context = LocalContext.current
+    val s = LocalAppStrings.current
+    val currentLocale = LocalAppLocale.current
     val configuration = LocalConfiguration.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -125,6 +131,14 @@ fun WorkspaceScreen(
         appSettings?.webZoomPercent?.let { container.webTabManager.setWebZoomPercent(it) }
     }
 
+    // Keep Pi-Web's `pi-locale` aligned with the app's resolved language
+    var lastSyncedLocale by remember { mutableStateOf<com.piwebmobile.i18n.AppLocale?>(null) }
+    LaunchedEffect(currentLocale) {
+        val reload = lastSyncedLocale != null && lastSyncedLocale != currentLocale
+        lastSyncedLocale = currentLocale
+        container.webTabManager.setWebLocale(currentLocale, reloadIfChanged = reload)
+    }
+
     // Fall back from SPLIT when rotating back to narrow portrait screen
     LaunchedEffect(supportsSplitScreen) {
         if (!supportsSplitScreen && currentSection == WorkspaceSection.SPLIT) {
@@ -147,15 +161,18 @@ fun WorkspaceScreen(
     // Surface download events in Snackbar
     LaunchedEffect(Unit) {
         container.webDownloadManager.events.collect { event ->
+            val str = AppI18n.strings()
             when (event) {
                 is DownloadEvent.Started ->
-                    snackbarHostState.showSnackbar("正在下载 ${event.fileName}...")
+                    snackbarHostState.showSnackbar(fmt(str.downloadingFmt, "name" to event.fileName))
 
                 is DownloadEvent.Completed ->
-                    snackbarHostState.showSnackbar("已保存：${event.locationDescription}")
+                    snackbarHostState.showSnackbar(fmt(str.savedFmt, "location" to event.locationDescription))
 
                 is DownloadEvent.Failed ->
-                    snackbarHostState.showSnackbar("下载失败 (${event.fileName})：${event.reason}")
+                    snackbarHostState.showSnackbar(
+                        fmt(str.downloadFailedFmt, "name" to event.fileName, "reason" to event.reason),
+                    )
             }
         }
     }
@@ -163,10 +180,11 @@ fun WorkspaceScreen(
     // Listen to Pi-Web official `pi-web:session-row-contextmenu` for "Open in New Tab" enhancement
     LaunchedEffect(Unit) {
         container.geckoRuntimeHolder.sessionRowMenuEvents.collect { evt ->
+            val str = AppI18n.strings()
             val label = evt.name.ifBlank { evt.id.take(8) }
             val result = snackbarHostState.showSnackbar(
-                message = "会话：$label",
-                actionLabel = "在新标签页打开",
+                message = fmt(str.sessionLabelFmt, "label" to label),
+                actionLabel = str.openInNewTab,
                 duration = SnackbarDuration.Short,
             )
             if (result == SnackbarResult.ActionPerformed) {
@@ -196,7 +214,7 @@ fun WorkspaceScreen(
             (context as? Activity)?.moveTaskToBack(true)
         } else {
             lastBackPressMs = now
-            Toast.makeText(context, "再按一次退至后台（Pi-Web 引擎保持运行）", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, AppI18n.strings().pressBackAgainToBackground, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -223,7 +241,7 @@ fun WorkspaceScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "安全警告：检测到本 App 仍持有永久 Root 授权，请尽快撤销！",
+                            text = s.persistentRootBannerWarning,
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -235,7 +253,7 @@ fun WorkspaceScreen(
                                 currentSection = WorkspaceSection.SETTINGS
                             },
                         ) {
-                            Text("去撤销")
+                            Text(s.goRevoke)
                         }
                     }
                 }
@@ -280,18 +298,23 @@ fun WorkspaceScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
-                                text = "正在准备 Pi-Web 本地工作区",
+                                text = s.preparingWorkspaceTitle,
                                 style = MaterialTheme.typography.titleMedium,
                                 color = PiWebPalette.Text,
                             )
                             Text(
-                                text = "引擎：${engineStatus.phase} · ${engineStatus.detail}\n鉴权：$authState",
+                                text = fmt(
+                                    s.preparingWorkspaceDetailFmt,
+                                    "phase" to engineStatus.phase,
+                                    "detail" to engineStatus.detail,
+                                    "auth" to authState,
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = PiWebPalette.TextMuted,
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = { EngineService.restart(context) }) {
-                                    Text("重启引擎")
+                                    Text(s.restartEngine)
                                 }
                                 Button(
                                     enabled = engineStatus.phase == EnginePhase.RUNNING,
@@ -304,7 +327,7 @@ fun WorkspaceScreen(
                                         }
                                     },
                                 ) {
-                                    Text("重试鉴权")
+                                    Text(s.retryAuth)
                                 }
                             }
                             if (recentLogs.isNotEmpty()) {
@@ -487,7 +510,7 @@ fun WorkspaceScreen(
             },
             onRestartEngine = {
                 EngineService.restart(context)
-                Toast.makeText(context, "正在重启 Pi-Web 引擎...", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, AppI18n.strings().restartingEngineToast, Toast.LENGTH_SHORT).show()
             },
             )
         }
@@ -503,6 +526,7 @@ private fun EngineWakeupBanner(
     onRetryAuth: () -> Unit,
     onStartEngine: () -> Unit,
 ) {
+    val s = LocalAppStrings.current
     AnimatedVisibility(visible = visible) {
         Surface(
             color = PiWebPalette.BgPanel,
@@ -519,15 +543,15 @@ private fun EngineWakeupBanner(
                 ) {
                     val statusText = when {
                         enginePhase != EnginePhase.RUNNING ->
-                            "引擎唤醒中：$engineDetail"
+                            fmt(s.engineWakingUpFmt, "detail" to engineDetail)
 
                         authState is WebAuthState.Authenticating ->
-                            "正在完成无感安全鉴权..."
+                            s.silentAuthenticating
 
                         authState is WebAuthState.Failed ->
-                            "鉴权失败：${authState.message}"
+                            fmt(s.authFailedFmt, "message" to authState.message)
 
-                        else -> "正在连接本地 Pi-Web..."
+                        else -> s.connectingLocalPiWeb
                     }
                     SelectionContainer(modifier = Modifier.weight(1f)) {
                         Text(
@@ -540,11 +564,11 @@ private fun EngineWakeupBanner(
                     }
                     if (authState is WebAuthState.Failed) {
                         OutlinedButton(onClick = onRetryAuth) {
-                            Text("重试")
+                            Text(s.retry)
                         }
                     } else if (enginePhase == EnginePhase.STOPPED || enginePhase == EnginePhase.ERROR) {
                         Button(onClick = onStartEngine) {
-                            Text("启动")
+                            Text(s.start)
                         }
                     }
                 }

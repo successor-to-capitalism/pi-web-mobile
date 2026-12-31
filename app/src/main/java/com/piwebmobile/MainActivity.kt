@@ -5,6 +5,8 @@
  * - Requests `POST_NOTIFICATIONS` on Android 13+ (non-blocking).
  * - When Rootfs is already installed on cold start, pre-warms [GeckoRuntimeHolder] on the Main thread,
  *   starts [EngineService], and lands directly in [WorkspaceScreen]; otherwise opens [BootWizardScreen].
+ * - Observes persisted screen orientation mode and app language (`AppI18n`), providing `LocalAppLocale`,
+ *   `LocalAppStrings`, and RTL/LTR `LocalLayoutDirection` to the Compose tree.
  * - Performs a silent persistent-root risk audit at startup ONLY if the user previously invoked Path B (`su`).
  */
 package com.piwebmobile
@@ -12,6 +14,7 @@ package com.piwebmobile
 import android.Manifest
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -22,11 +25,15 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -34,6 +41,9 @@ import androidx.lifecycle.lifecycleScope
 import com.piwebmobile.app.PiWebMobileApp
 import com.piwebmobile.data.ScreenOrientationMode
 import com.piwebmobile.engine.EngineService
+import com.piwebmobile.i18n.AppI18n
+import com.piwebmobile.i18n.LocalAppLocale
+import com.piwebmobile.i18n.LocalAppStrings
 import com.piwebmobile.ui.theme.PiWebMobileTheme
 import com.piwebmobile.ui.wizard.BootWizardScreen
 import com.piwebmobile.ui.workspace.WorkspaceScreen
@@ -77,6 +87,16 @@ class MainActivity : ComponentActivity() {
                 }
         }
 
+        // Apply persisted language preference immediately & react to setting changes
+        lifecycleScope.launch {
+            container.preferencesStore.settingsFlow
+                .map { it.languageTag }
+                .distinctUntilChanged()
+                .collect { tag ->
+                    AppI18n.setLanguageTag(tag)
+                }
+        }
+
         // Silent persistent-root risk check on startup if user previously used Path B one-time su
         // (Path A users never invoke `su` at startup to avoid unexpected Root prompts).
         lifecycleScope.launch {
@@ -87,23 +107,38 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            PiWebMobileTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    var inWorkspace by rememberSaveable { mutableStateOf(rootfsReadyOnBoot) }
-                    if (inWorkspace) {
-                        WorkspaceScreen(container = container)
-                    } else {
-                        BootWizardScreen(
-                            container = container,
-                            onReadyContinue = {
-                                container.geckoRuntimeHolder.getOrCreateRuntime()
-                                inWorkspace = true
-                            },
-                        )
+            val currentLocale by AppI18n.locale.collectAsState()
+            val currentStrings by AppI18n.strings.collectAsState()
+            val layoutDirection = if (currentLocale.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+
+            CompositionLocalProvider(
+                LocalAppLocale provides currentLocale,
+                LocalAppStrings provides currentStrings,
+                LocalLayoutDirection provides layoutDirection,
+            ) {
+                PiWebMobileTheme {
+                    Surface(modifier = Modifier.fillMaxSize()) {
+                        var inWorkspace by rememberSaveable { mutableStateOf(rootfsReadyOnBoot) }
+                        if (inWorkspace) {
+                            WorkspaceScreen(container = container)
+                        } else {
+                            BootWizardScreen(
+                                container = container,
+                                onReadyContinue = {
+                                    container.geckoRuntimeHolder.getOrCreateRuntime()
+                                    inWorkspace = true
+                                },
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        AppI18n.refreshSystemLocale()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

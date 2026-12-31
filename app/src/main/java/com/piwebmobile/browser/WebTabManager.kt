@@ -18,6 +18,8 @@ import com.piwebmobile.data.MAX_WEB_ZOOM_PERCENT
 import com.piwebmobile.data.MIN_WEB_ZOOM_PERCENT
 import com.piwebmobile.data.PreferencesStore
 import com.piwebmobile.engine.EngineLogStore
+import com.piwebmobile.i18n.AppI18n
+import com.piwebmobile.i18n.AppLocale
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.UUID
@@ -100,7 +102,7 @@ data class WebTabUiState(
     val displayLabel: String
         get() = customName?.takeIf { it.isNotBlank() }
             ?: lastUserSentence.takeIf { it.isNotBlank() }
-            ?: "新会话"
+            ?: AppI18n.strings().newSession
 }
 
 data class TabPoolSnapshot(
@@ -182,6 +184,7 @@ class WebTabManager(
     private var loadedAfterAuth = false
     private var desktopModeEnabled = false
     private var webZoomPercent: Int = DEFAULT_WEB_ZOOM_PERCENT
+    private var webLocaleTag: String = AppI18n.currentLocale().tag
     private var pendingPersistRunnable: Runnable? = null
 
     private val _snapshot = MutableStateFlow(TabPoolSnapshot())
@@ -440,6 +443,26 @@ class WebTabManager(
         }
     }
 
+    /**
+     * Broadcasts the active Pi-Web UI locale (`en`, `zh-CN`, `zh-TW`, `ko`, `ru`, `ar`, `fr`)
+     * to all open tabs over `piTabBridge` so Pi-Web's `localStorage["pi-locale"]` stays aligned
+     * with the Android app language.
+     */
+    fun setWebLocale(locale: AppLocale, reloadIfChanged: Boolean = false) {
+        val tag = locale.tag
+        runOnMain {
+            val changed = webLocaleTag != tag
+            webLocaleTag = tag
+            val payload = JSONObject()
+                .put("type", "setWebLocale")
+                .put("locale", tag)
+                .put("reload", reloadIfChanged && changed)
+            tabs.forEach { tab ->
+                runCatching { tab.bridgePort?.postMessage(payload) }
+            }
+        }
+    }
+
     fun goBackActiveTab(): Boolean {
         val tab = tabs.firstOrNull { it.id == activeTabId } ?: return false
         val session = tab.session ?: return false
@@ -573,6 +596,14 @@ class WebTabManager(
                         JSONObject()
                             .put("type", "setWebZoom")
                             .put("zoomPercent", webZoomPercent),
+                    )
+                }
+                runCatching {
+                    port.postMessage(
+                        JSONObject()
+                            .put("type", "setWebLocale")
+                            .put("locale", webLocaleTag)
+                            .put("reload", false),
                     )
                 }
                 tab.pendingRestoreState?.let { state ->

@@ -16,6 +16,8 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import com.piwebmobile.engine.EngineLogStore
+import com.piwebmobile.i18n.AppI18n
+import com.piwebmobile.i18n.fmt
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
@@ -114,7 +116,7 @@ class WorkspaceTransferManager(
         }
         logStore.appendHostLog("Imported $count file(s) ($bytes bytes) into /workspace")
         TransferSummary(
-            title = "导入文件完成",
+            title = AppI18n.strings().transferImportFilesTitle,
             filesCount = count,
             bytesProcessed = bytes,
             targetDescription = "/workspace",
@@ -125,6 +127,7 @@ class WorkspaceTransferManager(
      * Imports a `.zip`, `.tar.gz`, or `.tgz` archive via SAF and extracts it into `/workspace/<archiveName>`.
      */
     suspend fun importArchiveToWorkspace(uri: Uri): TransferSummary = withContext(Dispatchers.IO) {
+        val s = AppI18n.strings()
         if (!workspaceDir.isDirectory) workspaceDir.mkdirs()
         val displayName = sanitizeName(queryDisplayName(uri) ?: "project.zip")
         val lower = displayName.lowercase()
@@ -132,12 +135,12 @@ class WorkspaceTransferManager(
             lower.endsWith(".tar.gz") -> displayName.dropLast(7)
             lower.endsWith(".tgz") -> displayName.dropLast(4)
             lower.endsWith(".zip") -> displayName.dropLast(4)
-            else -> throw IOException("仅支持 .zip / .tar.gz / .tgz 压缩包（当前：$displayName）")
+            else -> throw IOException(fmt(s.transferUnsupportedArchiveFmt, "name" to displayName))
         }.ifBlank { "imported-project" }
 
         val destDir = uniqueDirectory(workspaceDir, sanitizeName(folderName))
         if (!destDir.mkdirs()) {
-            throw IOException("无法创建目标目录：${destDir.name}")
+            throw IOException(fmt(s.transferCannotCreateDirFmt, "name" to destDir.name))
         }
 
         val result = try {
@@ -146,7 +149,7 @@ class WorkspaceTransferManager(
                     lower.endsWith(".zip") -> extractZipSafely(raw, destDir)
                     else -> extractTarGzSafely(raw, destDir)
                 }
-            } ?: throw IOException("无法读取压缩包：$displayName")
+            } ?: throw IOException(fmt(s.transferCannotReadArchiveFmt, "name" to displayName))
         } catch (e: Exception) {
             destDir.deleteRecursively()
             throw e
@@ -156,7 +159,7 @@ class WorkspaceTransferManager(
             "Extracted archive '$displayName' (${result.first} files, ${result.second} bytes) -> /workspace/${destDir.name}"
         )
         TransferSummary(
-            title = "压缩包导入完成",
+            title = s.transferImportArchiveTitle,
             filesCount = result.first,
             bytesProcessed = result.second,
             targetDescription = "/workspace/${destDir.name}",
@@ -167,13 +170,14 @@ class WorkspaceTransferManager(
      * Recursively copies a user-selected SAF directory tree into `/workspace/<folderName>`.
      */
     suspend fun importFolderTree(treeUri: Uri): TransferSummary = withContext(Dispatchers.IO) {
+        val s = AppI18n.strings()
         if (!workspaceDir.isDirectory) workspaceDir.mkdirs()
         val rootDoc = DocumentFile.fromTreeUri(appContext, treeUri)
-            ?: throw IOException("无法访问所选外部目录")
+            ?: throw IOException(s.transferCannotAccessFolder)
         val baseName = sanitizeName(rootDoc.name ?: "imported-folder")
         val destDir = uniqueDirectory(workspaceDir, baseName)
         if (!destDir.mkdirs()) {
-            throw IOException("无法创建目标目录：${destDir.name}")
+            throw IOException(fmt(s.transferCannotCreateDirFmt, "name" to destDir.name))
         }
 
         var count = 0
@@ -186,7 +190,7 @@ class WorkspaceTransferManager(
                 val dest = resolveSafeChild(targetDir, childName)
                 if (child.isDirectory) {
                     if (!dest.isDirectory && !dest.mkdirs()) {
-                        throw IOException("无法创建子目录：$childName")
+                        throw IOException(fmt(s.transferCannotCreateSubdirFmt, "name" to childName))
                     }
                     copyTree(child, dest)
                 } else if (child.isFile) {
@@ -209,7 +213,7 @@ class WorkspaceTransferManager(
 
         logStore.appendHostLog("Imported folder '$baseName' ($count files, $bytes bytes) -> /workspace/${destDir.name}")
         TransferSummary(
-            title = "目录导入完成",
+            title = s.transferImportFolderTitle,
             filesCount = count,
             bytesProcessed = bytes,
             targetDescription = "/workspace/${destDir.name}",
@@ -221,13 +225,14 @@ class WorkspaceTransferManager(
      */
     suspend fun exportWorkspaceEntryAsZip(entryName: String, destinationUri: Uri): TransferSummary =
         withContext(Dispatchers.IO) {
+            val s = AppI18n.strings()
             val source = resolveSafeChild(workspaceDir, entryName)
-            if (!source.exists()) throw IOException("未找到工作区条目：$entryName")
+            if (!source.exists()) throw IOException(fmt(s.transferEntryNotFoundFmt, "name" to entryName))
             val (files, bytes) = appContext.contentResolver.openOutputStream(destinationUri)?.use { out ->
                 writeZipArchive(source, out, filter = { true })
-            } ?: throw IOException("无法写入目标导出文件")
+            } ?: throw IOException(s.transferCannotWriteExport)
             logStore.appendHostLog("Exported /workspace/$entryName as ZIP ($files files, $bytes bytes)")
-            TransferSummary("导出 ZIP 完成", files, bytes, entryName)
+            TransferSummary(s.transferExportZipTitle, files, bytes, entryName)
         }
 
     /**
@@ -235,21 +240,23 @@ class WorkspaceTransferManager(
      */
     suspend fun exportWorkspaceEntryAsTarGz(entryName: String, destinationUri: Uri): TransferSummary =
         withContext(Dispatchers.IO) {
+            val s = AppI18n.strings()
             val source = resolveSafeChild(workspaceDir, entryName)
-            if (!source.exists()) throw IOException("未找到工作区条目：$entryName")
+            if (!source.exists()) throw IOException(fmt(s.transferEntryNotFoundFmt, "name" to entryName))
             val (files, bytes) = appContext.contentResolver.openOutputStream(destinationUri)?.use { out ->
                 writeTarGzArchive(source, out, filter = { true })
-            } ?: throw IOException("无法写入目标导出文件")
+            } ?: throw IOException(s.transferCannotWriteExport)
             logStore.appendHostLog("Exported /workspace/$entryName as tar.gz ($files files, $bytes bytes)")
-            TransferSummary("导出 tar.gz 完成", files, bytes, entryName)
+            TransferSummary(s.transferExportTarGzTitle, files, bytes, entryName)
         }
 
     /**
      * Exports a single file from `/workspace` directly to system `Downloads/`.
      */
     suspend fun exportSingleFileToDownloads(entryName: String): TransferSummary = withContext(Dispatchers.IO) {
+        val s = AppI18n.strings()
         val source = resolveSafeChild(workspaceDir, entryName)
-        if (!source.isFile) throw IOException("仅单文件可直接导出到 Downloads，目录请导出为压缩包")
+        if (!source.isFile) throw IOException(s.transferSingleFileOnly)
         val bytes = source.length()
         val savedDesc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = appContext.contentResolver
@@ -260,11 +267,11 @@ class WorkspaceTransferManager(
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: throw IOException("无法创建 Downloads 条目")
+                ?: throw IOException(s.transferCannotCreateDownloads)
             try {
                 resolver.openOutputStream(uri)?.use { out ->
                     FileInputStream(source).use { it.copyTo(out, 32 * 1024) }
-                } ?: throw IOException("无法写入 Downloads")
+                } ?: throw IOException(s.transferCannotWriteDownloads)
                 values.clear()
                 values.put(MediaStore.Downloads.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
@@ -284,7 +291,7 @@ class WorkspaceTransferManager(
             target.absolutePath
         }
         logStore.appendHostLog("Exported single file /workspace/$entryName -> $savedDesc")
-        TransferSummary("文件已导出", 1, bytes, savedDesc)
+        TransferSummary(s.transferExportFileTitle, 1, bytes, savedDesc)
     }
 
     /**
@@ -295,6 +302,7 @@ class WorkspaceTransferManager(
         destinationUri: Uri,
         includeCredentials: Boolean,
     ): TransferSummary = withContext(Dispatchers.IO) {
+        val s = AppI18n.strings()
         if (!piAgentDir.isDirectory) piAgentDir.mkdirs()
         val (files, bytes) = appContext.contentResolver.openOutputStream(destinationUri)?.use { out ->
             writeTarGzArchive(
@@ -305,16 +313,16 @@ class WorkspaceTransferManager(
                     includeCredentials || !isLikelyCredentialPath(relPath)
                 },
             )
-        } ?: throw IOException("无法写入 pi-agent 备份文件")
+        } ?: throw IOException(s.transferCannotWriteBackup)
 
         logStore.appendHostLog(
             "Backed up pi-agent config ($files files, $bytes bytes, includeCredentials=$includeCredentials)"
         )
         TransferSummary(
-            title = "Pi-Agent 备份完成",
+            title = s.transferBackupTitle,
             filesCount = files,
             bytesProcessed = bytes,
-            targetDescription = if (includeCredentials) "含凭据文件" else "已排除凭据文件",
+            targetDescription = if (includeCredentials) s.transferBackupWithCreds else s.transferBackupNoCreds,
         )
     }
 
@@ -323,10 +331,11 @@ class WorkspaceTransferManager(
      * Extracts to a staging directory first to protect existing state on corrupt archives.
      */
     suspend fun restorePiAgentConfig(sourceUri: Uri): TransferSummary = withContext(Dispatchers.IO) {
+        val s = AppI18n.strings()
         if (!piAgentDir.isDirectory) piAgentDir.mkdirs()
         val displayName = (queryDisplayName(sourceUri) ?: "backup.tar.gz").lowercase()
         val staging = File(appContext.cacheDir, "pi-agent-restore-${System.currentTimeMillis()}")
-        if (!staging.mkdirs()) throw IOException("无法创建恢复暂存目录")
+        if (!staging.mkdirs()) throw IOException(s.transferCannotCreateStaging)
 
         try {
             val (files, bytes) = appContext.contentResolver.openInputStream(sourceUri)?.use { raw ->
@@ -335,13 +344,13 @@ class WorkspaceTransferManager(
                 } else {
                     extractTarGzSafely(raw, staging)
                 }
-            } ?: throw IOException("无法读取所选备份文件")
+            } ?: throw IOException(s.transferCannotReadBackup)
 
             // Copy staged files into piAgentDir (preserving any existing files not overwritten)
             copyDirectoryContents(staging, piAgentDir)
             logStore.appendHostLog("Restored pi-agent config ($files files, $bytes bytes)")
             TransferSummary(
-                title = "Pi-Agent 恢复完成",
+                title = s.transferRestoreTitle,
                 filesCount = files,
                 bytesProcessed = bytes,
                 targetDescription = "/root/.pi/agent",

@@ -10,6 +10,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
+import com.piwebmobile.i18n.AppI18n
+import com.piwebmobile.i18n.fmt
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
@@ -59,7 +61,7 @@ class KeepAliveHelper(
         RootAuditResult(
             state = RootAuditState.UNCHECKED,
             suBinaryFound = findSuBinary() != null,
-            detail = "尚未检测",
+            detail = AppI18n.strings().auditUnchecked,
         ),
     )
     val rootAudit: StateFlow<RootAuditResult> = _rootAudit.asStateFlow()
@@ -131,12 +133,13 @@ class KeepAliveHelper(
      * the app still holds a permanent root grant and must warn the user to revoke it.
      */
     suspend fun auditPersistentRootGrant(): RootAuditResult = withContext(Dispatchers.IO) {
+        val s = AppI18n.strings()
         val suPath = findSuBinary()
         if (suPath == null) {
             val safe = RootAuditResult(
                 state = RootAuditState.SAFE_NO_ROOT,
                 suBinaryFound = false,
-                detail = "安全：设备未发现可执行 su，本 App 无常驻 Root 权限",
+                detail = s.auditNoSuBinary,
             )
             _rootAudit.value = safe
             return@withContext safe
@@ -152,7 +155,7 @@ class KeepAliveHelper(
                 RootAuditResult(
                     state = RootAuditState.SAFE_NO_ROOT,
                     suBinaryFound = true,
-                    detail = "安全：未获得无交互 Root 授权（探测超时或需弹窗确认）",
+                    detail = s.auditTimeoutOrPrompt,
                 )
             } else {
                 val out = proc.inputStream.bufferedReader(StandardCharsets.UTF_8).readText().trim()
@@ -162,13 +165,13 @@ class KeepAliveHelper(
                     RootAuditResult(
                         state = RootAuditState.PERSISTENT_ROOT_DETECTED,
                         suBinaryFound = true,
-                        detail = "高风险警告：检测到本 App 仍持有无交互 Root 授权（$out），请立即前往 Root 管理器撤销！",
+                        detail = fmt(s.auditPersistentDetectedFmt, "out" to out),
                     )
                 } else {
                     RootAuditResult(
                         state = RootAuditState.SAFE_NO_ROOT,
                         suBinaryFound = true,
-                        detail = "安全：本 App 无常驻 Root 权限（su 已拒绝，exit=$exit）",
+                        detail = fmt(s.auditDeniedFmt, "exit" to exit),
                     )
                 }
             }
@@ -176,7 +179,7 @@ class KeepAliveHelper(
             RootAuditResult(
                 state = RootAuditState.SAFE_NO_ROOT,
                 suBinaryFound = true,
-                detail = "安全：本 App 无常驻 Root 权限（${e.message ?: "无法调用 su"}）",
+                detail = fmt(s.auditUnavailableFmt, "reason" to (e.message ?: s.auditUnableToInvokeSu)),
             )
         }
 
@@ -209,7 +212,7 @@ class KeepAliveHelper(
                     success = false,
                     exitCode = -1,
                     stdout = "",
-                    stderr = "执行超时（20s），请在 Root 管理器中检查授权状态。",
+                    stderr = AppI18n.strings().pathBTimeoutStderr,
                 )
             }
 

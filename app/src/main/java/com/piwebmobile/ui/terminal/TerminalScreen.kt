@@ -69,6 +69,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.piwebmobile.app.AppContainer
+import com.piwebmobile.i18n.AppI18n
+import com.piwebmobile.i18n.LocalAppStrings
+import com.piwebmobile.i18n.fmt
 import com.piwebmobile.terminal.TerminalTabKind
 import com.termux.terminal.KeyHandler
 import com.termux.terminal.TerminalSession
@@ -91,6 +94,7 @@ fun TerminalScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val s = LocalAppStrings.current
     val manager = container.terminalSessionManager
     val snapshot by manager.snapshot.collectAsState()
     val activeSession by manager.activeSession.collectAsState()
@@ -231,7 +235,7 @@ fun TerminalScreen(
                                     label = {
                                         Text(
                                             text = if (!tab.isRunning && tab.kind == TerminalTabKind.BASH_SHELL) {
-                                                "${tab.title} (已退出)"
+                                                fmt(s.terminalTabExitedFmt, "title" to tab.title)
                                             } else {
                                                 tab.title
                                             },
@@ -247,7 +251,7 @@ fun TerminalScreen(
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Default.Close,
-                                                    contentDescription = "关闭终端",
+                                                    contentDescription = s.cdCloseTerminal,
                                                     tint = if (selected) ComposeColor.Black else ComposeColor.White,
                                                     modifier = Modifier.size(14.dp),
                                                 )
@@ -268,7 +272,7 @@ fun TerminalScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Add,
-                                contentDescription = "新建 Bash 会话",
+                                contentDescription = s.cdNewBashSession,
                                 tint = if (isRootfsInstalled) ComposeColor.White else ComposeColor.White.copy(alpha = 0.35f),
                             )
                         }
@@ -279,7 +283,7 @@ fun TerminalScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.ContentPaste,
-                                contentDescription = "粘贴",
+                                contentDescription = s.cdPaste,
                                 tint = if (!isReadOnly) ComposeColor.White else ComposeColor.White.copy(alpha = 0.35f),
                             )
                         }
@@ -289,7 +293,7 @@ fun TerminalScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.DeleteSweep,
-                                contentDescription = "清屏",
+                                contentDescription = s.cdClearScreen,
                                 tint = ComposeColor.White,
                             )
                         }
@@ -300,7 +304,7 @@ fun TerminalScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Keyboard,
-                                contentDescription = "显示/隐藏软键盘",
+                                contentDescription = s.cdToggleKeyboard,
                                 tint = if (!isReadOnly) ComposeColor.White else ComposeColor.White.copy(alpha = 0.35f),
                             )
                         }
@@ -337,7 +341,7 @@ fun TerminalScreen(
                                 if (tabReadOnly) {
                                     Toast.makeText(
                                         context,
-                                        "Engine Logs 为只读日志，请点右上角 + 新建 Bash 终端",
+                                        AppI18n.strings().engineLogsReadOnlyToast,
                                         Toast.LENGTH_SHORT,
                                     ).show()
                                 } else {

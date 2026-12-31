@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.piwebmobile.browser.ActiveWebPrompt
 import com.piwebmobile.browser.WebPromptController
+import com.piwebmobile.i18n.LocalAppStrings
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
 
@@ -125,6 +126,7 @@ private fun WebPromptHost(
     promptController: WebPromptController,
     context: android.content.Context,
 ) {
+    val s = LocalAppStrings.current
     val singleFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
@@ -169,11 +171,11 @@ private fun WebPromptHost(
         is ActiveWebPrompt.Alert -> {
             AlertDialog(
                 onDismissRequest = { promptController.dismissCurrent() },
-                title = { Text(activePrompt.prompt.title?.takeIf { it.isNotBlank() } ?: "提示") },
+                title = { Text(activePrompt.prompt.title?.takeIf { it.isNotBlank() } ?: s.promptAlertTitle) },
                 text = { Text(activePrompt.prompt.message.orEmpty()) },
                 confirmButton = {
                     TextButton(onClick = { promptController.confirmAlert() }) {
-                        Text("确定")
+                        Text(s.ok)
                     }
                 },
             )
@@ -182,16 +184,16 @@ private fun WebPromptHost(
         is ActiveWebPrompt.Confirm -> {
             AlertDialog(
                 onDismissRequest = { promptController.dismissCurrent() },
-                title = { Text(activePrompt.prompt.title?.takeIf { it.isNotBlank() } ?: "确认") },
+                title = { Text(activePrompt.prompt.title?.takeIf { it.isNotBlank() } ?: s.promptConfirmTitle) },
                 text = { Text(activePrompt.prompt.message.orEmpty()) },
                 confirmButton = {
                     TextButton(onClick = { promptController.confirmButton(true) }) {
-                        Text("确定")
+                        Text(s.ok)
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { promptController.confirmButton(false) }) {
-                        Text("取消")
+                        Text(s.cancel)
                     }
                 },
             )
@@ -203,7 +205,7 @@ private fun WebPromptHost(
             }
             AlertDialog(
                 onDismissRequest = { promptController.dismissCurrent() },
-                title = { Text(activePrompt.prompt.title?.takeIf { it.isNotBlank() } ?: "输入") },
+                title = { Text(activePrompt.prompt.title?.takeIf { it.isNotBlank() } ?: s.promptInputTitle) },
                 text = {
                     Column {
                         if (!activePrompt.prompt.message.isNullOrBlank()) {
@@ -222,12 +224,12 @@ private fun WebPromptHost(
                 },
                 confirmButton = {
                     TextButton(onClick = { promptController.confirmText(inputText) }) {
-                        Text("确定")
+                        Text(s.ok)
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { promptController.dismissCurrent() }) {
-                        Text("取消")
+                        Text(s.cancel)
                     }
                 },
             )
@@ -236,16 +238,16 @@ private fun WebPromptHost(
         is ActiveWebPrompt.BeforeUnload -> {
             AlertDialog(
                 onDismissRequest = { promptController.confirmBeforeUnload(false) },
-                title = { Text("离开当前页面？") },
-                text = { Text("页面中可能存在尚未保存的更改，确定要离开吗？") },
+                title = { Text(s.beforeUnloadTitle) },
+                text = { Text(s.beforeUnloadMessage) },
                 confirmButton = {
                     TextButton(onClick = { promptController.confirmBeforeUnload(true) }) {
-                        Text("离开")
+                        Text(s.beforeUnloadLeave)
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { promptController.confirmBeforeUnload(false) }) {
-                        Text("留下")
+                        Text(s.beforeUnloadStay)
                     }
                 },
             )
@@ -264,7 +266,7 @@ private fun WebPromptHost(
 
             AlertDialog(
                 onDismissRequest = { promptController.dismissCurrent() },
-                title = { Text(activePrompt.prompt.title?.takeIf { it.isNotBlank() } ?: "选择") },
+                title = { Text(activePrompt.prompt.title?.takeIf { it.isNotBlank() } ?: s.promptChoiceTitle) },
                 text = {
                     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                         flatChoices.forEach { choice ->
@@ -313,13 +315,13 @@ private fun WebPromptHost(
                         TextButton(
                             onClick = { promptController.confirmChoice(selectedIds.toTypedArray()) },
                         ) {
-                            Text("确定")
+                            Text(s.ok)
                         }
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { promptController.dismissCurrent() }) {
-                        Text("取消")
+                        Text(s.cancel)
                     }
                 },
             )

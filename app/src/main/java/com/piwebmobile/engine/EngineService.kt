@@ -24,6 +24,7 @@ import androidx.core.app.NotificationCompat
 import com.piwebmobile.BuildConfig
 import com.piwebmobile.MainActivity
 import com.piwebmobile.app.PiWebMobileApp
+import com.piwebmobile.i18n.AppI18n
 import id.or.oo.pr.engine.PdnTerminalSession
 import java.io.File
 import java.net.Proxy
@@ -506,12 +507,13 @@ class EngineService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        val strings = AppI18n.strings()
         val title = when (status.phase) {
-            EnginePhase.RUNNING -> "Pi-Web 运行中"
-            EnginePhase.STARTING -> "Pi-Web 启动中"
-            EnginePhase.RECOVERING -> "Pi-Web 自动恢复中"
-            EnginePhase.ERROR -> "Pi-Web 异常"
-            EnginePhase.STOPPED -> "Pi-Web 已停止"
+            EnginePhase.RUNNING -> strings.notifRunning
+            EnginePhase.STARTING -> strings.notifStarting
+            EnginePhase.RECOVERING -> strings.notifRecovering
+            EnginePhase.ERROR -> strings.notifError
+            EnginePhase.STOPPED -> strings.notifStopped
         }
 
         val memSuffix = status.memoryMb?.let { " · ${it} MB" }.orEmpty()
@@ -524,8 +526,8 @@ class EngineService : Service() {
             .setContentIntent(openIntent)
             .setOngoing(status.phase != EnginePhase.STOPPED)
             .setOnlyAlertOnce(true)
-            .addAction(android.R.drawable.ic_menu_rotate, "重启 Pi-Web", restartIntent)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止服务", stopIntent)
+            .addAction(android.R.drawable.ic_menu_rotate, strings.notifActionRestart, restartIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, strings.notifActionStop, stopIntent)
             .build()
     }
 

@@ -559,6 +559,16 @@ if (window.location.origin === "http://127.0.0.1:30141") {
         if (!msg || typeof msg !== "object") return;
         if (msg.type === "setWebZoom" && typeof window.__piMobileApplyWebZoom === "function") {
           window.__piMobileApplyWebZoom(msg.zoomPercent);
+        } else if (msg.type === "setWebLocale" && typeof msg.locale === "string" && msg.locale) {
+          try {
+            const prev = window.localStorage.getItem("pi-locale");
+            if (prev !== msg.locale) {
+              window.localStorage.setItem("pi-locale", msg.locale);
+              if (msg.reload) {
+                window.location.reload();
+              }
+            }
+          } catch (_) {}
         } else if (msg.type === "restoreTabViewState" && msg.state) {
           startOneShotRestoration(msg.state);
         }

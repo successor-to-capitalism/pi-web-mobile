@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CardColors
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -478,15 +479,22 @@ object PiWebPalette {
 
 /**
  * Strictly sharp 90-degree corners across all Material 3 shape slots.
+ * Note: Material 3 [Shapes] requires [CornerBasedShape] (not generic [Shape]),
+ * so zero-radius [RoundedCornerShape] is used for the theme scale while [RectangleShape]
+ * is exposed for component `shape =` parameters.
  */
 val PiWebSharpShape = RectangleShape
+private val PiWebZeroCornerShape = RoundedCornerShape(0.dp)
 
 private val PiWebShapes = Shapes(
-    extraSmall = RectangleShape,
-    small = RectangleShape,
-    medium = RectangleShape,
-    large = RectangleShape,
-    extraLarge = RectangleShape,
+    extraSmall = PiWebZeroCornerShape,
+    small = PiWebZeroCornerShape,
+    medium = PiWebZeroCornerShape,
+    large = PiWebZeroCornerShape,
+    extraLarge = PiWebZeroCornerShape,
+    largeIncreased = PiWebZeroCornerShape,
+    extraLargeIncreased = PiWebZeroCornerShape,
+    extraExtraLarge = PiWebZeroCornerShape,
 )
 
 private fun PiWebThemeTokens.toMaterialColorScheme() = if (isDark) {

@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.piwebmobile.BuildConfig
@@ -60,6 +61,9 @@ enum class ScreenOrientationMode {
 }
 
 const val MAX_FLOATING_CONTROLS_RATIO = 1f / 3f
+const val MIN_WEB_ZOOM_PERCENT = 50
+const val MAX_WEB_ZOOM_PERCENT = 200
+const val DEFAULT_WEB_ZOOM_PERCENT = 100
 
 data class AppSettings(
     val manifestUrl: String = BuildConfig.DEFAULT_ROOTFS_MANIFEST_URL,
@@ -70,6 +74,7 @@ data class AppSettings(
     val rootfsMeta: InstalledRootfsMeta = InstalledRootfsMeta(),
     val floatingControlsPortraitRatio: Float = 0f,
     val orientationMode: ScreenOrientationMode = ScreenOrientationMode.FREE,
+    val webZoomPercent: Int = DEFAULT_WEB_ZOOM_PERCENT,
 )
 
 class PreferencesStore(context: Context) {
@@ -92,6 +97,7 @@ class PreferencesStore(context: Context) {
         val ACTIVE_TAB_ID = stringPreferencesKey("active_tab_id")
         val FLOATING_CONTROLS_PORTRAIT_RATIO = floatPreferencesKey("floating_controls_portrait_ratio")
         val SCREEN_ORIENTATION_MODE = stringPreferencesKey("screen_orientation_mode")
+        val WEB_ZOOM_PERCENT = intPreferencesKey("web_zoom_percent")
     }
 
     val settingsFlow: Flow<AppSettings> = dataStore.data.map { prefs ->
@@ -117,6 +123,8 @@ class PreferencesStore(context: Context) {
             orientationMode = prefs[Keys.SCREEN_ORIENTATION_MODE]
                 ?.let { raw -> runCatching { ScreenOrientationMode.valueOf(raw) }.getOrNull() }
                 ?: ScreenOrientationMode.FREE,
+            webZoomPercent = (prefs[Keys.WEB_ZOOM_PERCENT] ?: DEFAULT_WEB_ZOOM_PERCENT)
+                .coerceIn(MIN_WEB_ZOOM_PERCENT, MAX_WEB_ZOOM_PERCENT),
         )
     }
 
@@ -181,6 +189,12 @@ class PreferencesStore(context: Context) {
     suspend fun setOrientationMode(mode: ScreenOrientationMode) {
         dataStore.edit {
             it[Keys.SCREEN_ORIENTATION_MODE] = mode.name
+        }
+    }
+
+    suspend fun setWebZoomPercent(percent: Int) {
+        dataStore.edit {
+            it[Keys.WEB_ZOOM_PERCENT] = percent.coerceIn(MIN_WEB_ZOOM_PERCENT, MAX_WEB_ZOOM_PERCENT)
         }
     }
 }

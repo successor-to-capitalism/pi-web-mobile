@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -47,6 +49,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -64,11 +68,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.piwebmobile.app.AppContainer
+import com.piwebmobile.data.DEFAULT_WEB_ZOOM_PERCENT
 import com.piwebmobile.data.InstalledRootfsMeta
+import com.piwebmobile.data.MAX_WEB_ZOOM_PERCENT
+import com.piwebmobile.data.MIN_WEB_ZOOM_PERCENT
 import com.piwebmobile.data.ProxySettings
 import com.piwebmobile.data.ScreenOrientationMode
 import com.piwebmobile.engine.EnginePhase
@@ -607,6 +616,164 @@ fun SettingsScreen(
                                     color = if (selected) PiWebPalette.Accent else PiWebPalette.TextMuted,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4.5. Web Zoom Control (CSS zoom + 100% viewport height compensation)
+        val persistedZoom = settings?.webZoomPercent ?: DEFAULT_WEB_ZOOM_PERCENT
+        var zoomSliderValue by remember(persistedZoom) {
+            mutableStateOf(persistedZoom.toFloat())
+        }
+        var zoomInputText by remember(persistedZoom) {
+            mutableStateOf(persistedZoom.toString())
+        }
+        val activeZoomInt = zoomSliderValue.toInt().coerceIn(MIN_WEB_ZOOM_PERCENT, MAX_WEB_ZOOM_PERCENT)
+
+        fun applyZoomValue(rawPercent: Int, showClampToast: Boolean = false) {
+            val clamped = rawPercent.coerceIn(MIN_WEB_ZOOM_PERCENT, MAX_WEB_ZOOM_PERCENT)
+            zoomSliderValue = clamped.toFloat()
+            zoomInputText = clamped.toString()
+            container.webTabManager.setWebZoomPercent(clamped)
+            scope.launch {
+                container.preferencesStore.setWebZoomPercent(clamped)
+            }
+            if (showClampToast && clamped != rawPercent) {
+                Toast.makeText(
+                    context,
+                    "已调整至允许范围 ${MIN_WEB_ZOOM_PERCENT}%–${MAX_WEB_ZOOM_PERCENT}%",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+
+        fun submitZoomInput() {
+            val parsed = zoomInputText.trim().toIntOrNull()
+            if (parsed == null) {
+                zoomInputText = activeZoomInt.toString()
+                Toast.makeText(context, "请输入 ${MIN_WEB_ZOOM_PERCENT}–${MAX_WEB_ZOOM_PERCENT} 的整数", Toast.LENGTH_SHORT).show()
+                return
+            }
+            applyZoomValue(parsed, showClampToast = true)
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = piWebCardColors(),
+            border = piWebCardBorder(),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("网页缩放", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "${activeZoomInt}%",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                color = PiWebPalette.Accent,
+                            ),
+                        )
+                    }
+                    TextButton(
+                        onClick = { applyZoomValue(DEFAULT_WEB_ZOOM_PERCENT) },
+                        enabled = activeZoomInt != DEFAULT_WEB_ZOOM_PERCENT,
+                    ) {
+                        Text("重置 100%")
+                    }
+                }
+                Text(
+                    text = "等比缩放 Pi-Web 页面内容与排版，实时生效无需刷新。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PiWebPalette.TextMuted,
+                )
+                Slider(
+                    value = zoomSliderValue,
+                    onValueChange = { value ->
+                        val rounded = value.toInt().coerceIn(MIN_WEB_ZOOM_PERCENT, MAX_WEB_ZOOM_PERCENT)
+                        zoomSliderValue = rounded.toFloat()
+                        zoomInputText = rounded.toString()
+                        container.webTabManager.setWebZoomPercent(rounded)
+                    },
+                    onValueChangeFinished = {
+                        val rounded = zoomSliderValue.toInt().coerceIn(MIN_WEB_ZOOM_PERCENT, MAX_WEB_ZOOM_PERCENT)
+                        scope.launch {
+                            container.preferencesStore.setWebZoomPercent(rounded)
+                        }
+                    },
+                    valueRange = MIN_WEB_ZOOM_PERCENT.toFloat()..MAX_WEB_ZOOM_PERCENT.toFloat(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    DisableSelection {
+                        OutlinedTextField(
+                            value = zoomInputText,
+                            onValueChange = { raw ->
+                                zoomInputText = raw.filter { it.isDigit() }.take(3)
+                            },
+                            label = { Text("精确百分比") },
+                            suffix = { Text("%") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Done,
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = { submitZoomInput() },
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    OutlinedButton(onClick = { submitZoomInput() }) {
+                        Text("应用")
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(75, 85, 100, 115, 125).forEach { preset ->
+                        val selected = activeZoomInt == preset
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (selected) PiWebPalette.Accent.copy(alpha = 0.1f) else PiWebPalette.BgPanel,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) PiWebPalette.Accent.copy(alpha = 0.55f) else PiWebPalette.Border,
+                            ),
+                            shadowElevation = 0.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { applyZoomValue(preset) },
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(vertical = 8.dp),
+                            ) {
+                                Text(
+                                    text = "${preset}%",
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) PiWebPalette.Accent else PiWebPalette.TextMuted,
+                                    maxLines = 1,
                                 )
                             }
                         }

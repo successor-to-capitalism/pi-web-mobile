@@ -120,6 +120,11 @@ fun WorkspaceScreen(
         container.webTabManager.setDesktopMode(isLandscape)
     }
 
+    // Sync persisted web zoom percentage to all live GeckoView tabs
+    LaunchedEffect(appSettings?.webZoomPercent) {
+        appSettings?.webZoomPercent?.let { container.webTabManager.setWebZoomPercent(it) }
+    }
+
     // Fall back from SPLIT when rotating back to narrow portrait screen
     LaunchedEffect(supportsSplitScreen) {
         if (!supportsSplitScreen && currentSection == WorkspaceSection.SPLIT) {

@@ -86,6 +86,7 @@ jobs:
           for required_asset in \
             "assets/extensions/pi-auth/manifest.json" \
             "assets/extensions/pi-auth/background.js" \
+            "assets/extensions/pi-auth/zoom-init.js" \
             "assets/extensions/pi-auth/content.js"; do
             if ! unzip -l "$APK_CHECK" | grep -Fq "$required_asset"; then
               echo "ERROR: Missing required APK asset: $required_asset" >&2

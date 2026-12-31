@@ -163,4 +163,26 @@ if (window.location.origin === "http://127.0.0.1:30141") {
       scheduleReport();
     }
   }, 1000);
+
+  // Persistent native bridge port for real-time host -> content zoom updates
+  let bridgePort = null;
+  function connectTabBridgePort() {
+    try {
+      bridgePort = browser.runtime.connectNative(TAB_BRIDGE_APP);
+      bridgePort.onMessage.addListener((msg) => {
+        if (msg && msg.type === "setWebZoom" && typeof window.__piMobileApplyWebZoom === "function") {
+          window.__piMobileApplyWebZoom(msg.zoomPercent);
+        }
+      });
+      bridgePort.onDisconnect.addListener(() => {
+        bridgePort = null;
+        window.setTimeout(connectTabBridgePort, 1000);
+      });
+    } catch (_) {
+      bridgePort = null;
+      window.setTimeout(connectTabBridgePort, 1500);
+    }
+  }
+
+  connectTabBridgePort();
 }

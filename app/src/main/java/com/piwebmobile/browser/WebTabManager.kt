@@ -13,6 +13,9 @@ import android.content.ComponentCallbacks2
 import android.os.Handler
 import android.os.Looper
 import com.piwebmobile.BuildConfig
+import com.piwebmobile.data.DEFAULT_WEB_ZOOM_PERCENT
+import com.piwebmobile.data.MAX_WEB_ZOOM_PERCENT
+import com.piwebmobile.data.MIN_WEB_ZOOM_PERCENT
 import com.piwebmobile.data.PreferencesStore
 import com.piwebmobile.engine.EngineLogStore
 import java.net.URLEncoder
@@ -110,6 +113,7 @@ private class ManagedTab(
     var isHibernated: Boolean = false,
     var isCrashed: Boolean = false,
     var lastAccessedAtMs: Long = System.currentTimeMillis(),
+    var bridgePort: WebExtension.Port? = null,
 ) {
     fun toUiState(): WebTabUiState = WebTabUiState(
         id = id,
@@ -154,6 +158,7 @@ class WebTabManager(
     private var restored = false
     private var loadedAfterAuth = false
     private var desktopModeEnabled = false
+    private var webZoomPercent: Int = DEFAULT_WEB_ZOOM_PERCENT
 
     private val _snapshot = MutableStateFlow(TabPoolSnapshot())
     val snapshot: StateFlow<TabPoolSnapshot> = _snapshot.asStateFlow()
@@ -390,6 +395,24 @@ class WebTabManager(
         }
     }
 
+    /**
+     * Broadcasts the desired CSS web zoom percentage (50..200) to all open tabs
+     * over the persistent `piTabBridge` port without reloading pages.
+     */
+    fun setWebZoomPercent(percent: Int) {
+        val clamped = percent.coerceIn(MIN_WEB_ZOOM_PERCENT, MAX_WEB_ZOOM_PERCENT)
+        runOnMain {
+            if (webZoomPercent == clamped) return@runOnMain
+            webZoomPercent = clamped
+            val payload = JSONObject()
+                .put("type", "setWebZoom")
+                .put("zoomPercent", clamped)
+            tabs.forEach { tab ->
+                runCatching { tab.bridgePort?.postMessage(payload) }
+            }
+        }
+    }
+
     fun goBackActiveTab(): Boolean {
         val tab = tabs.firstOrNull { it.id == activeTabId } ?: return false
         val session = tab.session ?: return false
@@ -506,6 +529,26 @@ class WebTabManager(
         extension: WebExtension,
     ) {
         val delegate = object : WebExtension.MessageDelegate {
+            override fun onConnect(port: WebExtension.Port) {
+                tab.bridgePort = port
+                port.setDelegate(
+                    object : WebExtension.PortDelegate {
+                        override fun onDisconnect(port: WebExtension.Port) {
+                            if (tab.bridgePort === port) {
+                                tab.bridgePort = null
+                            }
+                        }
+                    },
+                )
+                runCatching {
+                    port.postMessage(
+                        JSONObject()
+                            .put("type", "setWebZoom")
+                            .put("zoomPercent", webZoomPercent),
+                    )
+                }
+            }
+
             override fun onMessage(
                 nativeApp: String,
                 message: Any,

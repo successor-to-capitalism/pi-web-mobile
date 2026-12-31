@@ -352,7 +352,7 @@ class PdnProotRuntime(
 
         return PtyExecResult(
             status = exitStatus,
-            output = outBuf.toString(StandardCharsets.UTF_8),
+            output = String(outBuf.toByteArray(), StandardCharsets.UTF_8),
             timedOut = timedOut,
         )
     }
@@ -483,7 +483,7 @@ class PdnProotRuntime(
                 return false
             }
             val probeStartNs = System.nanoTime()
-            val probeRes = runCatching {
+            val probeAttempt = runCatching {
                 val builder = pdnRuntime.exec(
                     name = instanceName,
                     command = listOf("/bin/sh", "-c", "/bin/true; /bin/true"),
@@ -491,10 +491,15 @@ class PdnProotRuntime(
                 )
                 builder.environment().remove("PROOT_NO_SECCOMP")
                 runBoundedInPty(builder, 8_000L)
-            }.getOrNull()
+            }
+            val probeRes = probeAttempt.getOrNull()
             val works = probeRes?.isSuccess == true
             val probeMs = (System.nanoTime() - probeStartNs) / 1_000_000L
             val detail = when {
+                probeAttempt.isFailure -> {
+                    val t = probeAttempt.exceptionOrNull()
+                    "exc:${t?.javaClass?.simpleName ?: "unknown"}"
+                }
                 probeRes == null -> "err"
                 probeRes.isSuccess -> "ok"
                 probeRes.timedOut -> "timeout"
@@ -510,8 +515,8 @@ class PdnProotRuntime(
 
     private fun currentKernelFingerprint(): String {
         val kernelRelease = runCatching { Os.uname().release }.getOrDefault("unknown")
-        // v2 invalidates stale 4s-timeout false negatives from earlier builds
-        return "v2|${Build.FINGERPRINT}|$kernelRelease"
+        // v3 invalidates stale false-negative errors caused by API 33+ method usage on older Androids
+        return "v3|${Build.FINGERPRINT}|$kernelRelease"
     }
 
     private fun readPersistedSeccompDecision(): Boolean? {

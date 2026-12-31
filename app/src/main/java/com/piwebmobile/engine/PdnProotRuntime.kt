@@ -258,11 +258,30 @@ class PdnProotRuntime(
     fun markSeccompFallbackRequired() {
         synchronized(seccompProbeLock) {
             cachedSeccompWorking = false
+            lastSeccompSource = "runtime-fallback"
             persistSeccompDecision(false)
         }
     }
 
     fun isSeccompEnabled(): Boolean = cachedSeccompWorking == true
+
+    fun seccompDebugStatus(): String {
+        val state = when (cachedSeccompWorking) {
+            true -> "ON"
+            false -> "OFF(PROOT_NO_SECCOMP=1)"
+            null -> "UNSET"
+        }
+        return "seccomp=$state($lastSeccompSource)"
+    }
+
+    fun bootModeDebugLabel(instanceName: String = ROOTFS_INSTANCE_NAME): String {
+        val pkgDir = File(rootfsBaseDir, "$instanceName/usr/local/lib/node_modules/@agegr/pi-web")
+        return if (File(pkgDir, "bin/next-server.js").isFile && File(pkgDir, ".next").isDirectory) {
+            "direct-next"
+        } else {
+            "pi-web-wrapper"
+        }
+    }
 
     private fun runBoundedInPty(builder: ProcessBuilder, timeoutMs: Long): PtyExecResult {
         val session = try {
@@ -454,13 +473,16 @@ class PdnProotRuntime(
             // Fast path: reuse persisted kernel-scoped decision (0ms on subsequent app launches)
             readPersistedSeccompDecision()?.let { persisted ->
                 cachedSeccompWorking = persisted
+                lastSeccompSource = "disk-cache"
                 return persisted
             }
 
             val root = File(rootfsBaseDir, instanceName)
             if (!File(root, "bin/sh").exists() || !File(root, "bin/true").exists()) {
+                lastSeccompSource = "missing-bin"
                 return false
             }
+            val probeStartNs = System.nanoTime()
             val works = runCatching {
                 val builder = pdnRuntime.exec(
                     name = instanceName,
@@ -470,7 +492,9 @@ class PdnProotRuntime(
                 builder.environment().remove("PROOT_NO_SECCOMP")
                 runBoundedInPty(builder, 4_000L).isSuccess
             }.getOrDefault(false)
+            val probeMs = (System.nanoTime() - probeStartNs) / 1_000_000L
             cachedSeccompWorking = works
+            lastSeccompSource = "probed:${probeMs}ms"
             persistSeccompDecision(works)
             return works
         }
@@ -531,6 +555,9 @@ class PdnProotRuntime(
 
         @Volatile
         private var cachedSeccompWorking: Boolean? = null
+
+        @Volatile
+        private var lastSeccompSource: String = "unset"
 
         private const val FAST_BOOT_SCRIPT = """#!/usr/bin/env bash
 set -euo pipefail

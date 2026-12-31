@@ -77,6 +77,12 @@ class EngineService : Service() {
     @Volatile
     private var everBecameRunningInBoot = false
 
+    @Volatile
+    private var readyLineLoggedInBoot = false
+
+    @Volatile
+    private var processStartNanos = 0L
+
     private val readySignalChannel = Channel<Unit>(Channel.CONFLATED)
 
     private var logPumpJob: Job? = null
@@ -205,20 +211,26 @@ class EngineService : Service() {
         updateNotification(EngineStateHolder.status.value)
 
         try {
+            val buildStartNanos = System.nanoTime()
             val builder = runtime.buildPiWebServerProcess(
                 piWebPassword = secret,
                 extraEnv = extraEnv,
             )
+            val prepareMs = (System.nanoTime() - buildStartNanos) / 1_000_000L
             val session = PdnTerminalSession.start(builder, 40, 120)
             activeSession = session
+            processStartNanos = System.nanoTime()
             processStartEpochMs = System.currentTimeMillis()
             everBecameRunningInBoot = false
+            readyLineLoggedInBoot = false
             cachedMemoryMb = null
             lastMemorySampleMs = 0L
             while (readySignalChannel.tryReceive().isSuccess) { /* drain stale signal */ }
 
             container.logStore.appendHostLog(
-                "Pi-Web container started (pgid=${session.pid}, loopback=${BuildConfig.PI_WEB_HOST}:${BuildConfig.PI_WEB_PORT})"
+                "Pi-Web container started (pgid=${session.pid}, prep=${prepareMs}ms, " +
+                    "${runtime.seccompDebugStatus()}, mode=${runtime.bootModeDebugLabel()}, " +
+                    "loopback=${BuildConfig.PI_WEB_HOST}:${BuildConfig.PI_WEB_PORT})"
             )
 
             EngineStateHolder.update {
@@ -274,6 +286,11 @@ class EngineService : Service() {
                         if (!everBecameRunningInBoot) {
                             val text = String(chunk, StandardCharsets.UTF_8)
                             if (text.contains("Ready") || text.contains("127.0.0.1:30141")) {
+                                if (!readyLineLoggedInBoot) {
+                                    readyLineLoggedInBoot = true
+                                    val bootMs = (System.nanoTime() - processStartNanos) / 1_000_000L
+                                    container.logStore.appendHostLog("PTY printed Ready (boot=+${bootMs}ms)")
+                                }
                                 readySignalChannel.trySend(Unit)
                             }
                         }
@@ -326,6 +343,13 @@ class EngineService : Service() {
                     consecutiveProbeFailures = 0
                     val justBecameRunning = !everBecameRunningInBoot
                     everBecameRunningInBoot = true
+
+                    if (justBecameRunning) {
+                        val bootMs = (System.nanoTime() - processStartNanos) / 1_000_000L
+                        container.logStore.appendHostLog(
+                            "Engine RUNNING /api/web-auth ok (boot=+${bootMs}ms, ${container.prootRuntime.seccompDebugStatus()})"
+                        )
+                    }
 
                     // Only sample /proc memory after server is up (every 15s) to avoid boot CPU contention
                     if (!justBecameRunning && nowMs - lastMemorySampleMs >= MEMORY_SAMPLE_INTERVAL_MS) {

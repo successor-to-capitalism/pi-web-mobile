@@ -142,8 +142,11 @@ class GeckoRuntimeHolder(
                 .remoteDebuggingEnabled(BuildConfig.DEBUG)
                 .build()
 
+            val runtimeStartNs = System.nanoTime()
             val runtime = GeckoRuntime.create(appContext, settings)
+            val runtimeMs = (System.nanoTime() - runtimeStartNs) / 1_000_000L
             runtimeInstance = runtime
+            logStore.appendHostLog("GeckoRuntime created in ${runtimeMs}ms.")
             installAuthExtension(runtime)
             return runtime
         }
@@ -160,6 +163,7 @@ class GeckoRuntimeHolder(
         }
         _authState.value = WebAuthState.Authenticating
         return try {
+            val authStartNs = System.nanoTime()
             val runtime = withContext(Dispatchers.Main) { getOrCreateRuntime() }
             if (extensionPort == null && portReadyDeferred.isCompleted) {
                 withContext(Dispatchers.Main) {
@@ -167,11 +171,17 @@ class GeckoRuntimeHolder(
                     installAuthExtension(runtime)
                 }
             }
+            val httpStartNs = System.nanoTime()
             val signedCookie = withContext(Dispatchers.IO) { fetchSignedSessionCookie() }
+            val httpMs = (System.nanoTime() - httpStartNs) / 1_000_000L
+            val injectStartNs = System.nanoTime()
             injectCookieIntoGecko(signedCookie)
+            val injectMs = (System.nanoTime() - injectStartNs) / 1_000_000L
+            val totalMs = (System.nanoTime() - authStartNs) / 1_000_000L
             _authState.value = WebAuthState.Authenticated
             logStore.appendHostLog(
-                "GeckoView silent authentication succeeded (HttpOnly cookie ${signedCookie.name} injected)."
+                "GeckoView silent authentication succeeded (cookie=${signedCookie.name}, " +
+                    "http=${httpMs}ms, inject=${injectMs}ms, total=${totalMs}ms)."
             )
             if (forceRefresh) {
                 _authRefreshedEvents.tryEmit(Unit)

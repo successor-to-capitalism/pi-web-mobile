@@ -25,6 +25,7 @@ class EngineLogStore(
     private val maxRawBytes: Int = 128 * 1024,
 ) {
     private val lock = Any()
+    private val originNanos: Long = System.nanoTime()
     private val lines = ArrayDeque<String>(maxLines)
     private val rawChunks = ArrayDeque<ByteArray>()
     private var rawByteCount = 0
@@ -40,7 +41,8 @@ class EngineLogStore(
     val rawStream: SharedFlow<ByteArray> = _rawStream.asSharedFlow()
 
     fun appendHostLog(message: String) {
-        val line = "[host] ${authSecretManager.redact(message)}"
+        val elapsedMs = (System.nanoTime() - originNanos) / 1_000_000L
+        val line = "[host +${elapsedMs}ms] ${authSecretManager.redact(message)}"
         val bytes = "$line\r\n".toByteArray(StandardCharsets.UTF_8)
         appendRaw(bytes)
     }

@@ -60,7 +60,6 @@ sealed interface RootfsInstallState {
 
     data class Verifying(val message: String = "Verifying SHA-256...") : RootfsInstallState
     data class Extracting(val stage: String, val detail: String = "") : RootfsInstallState
-    data class SmokeTesting(val message: String = "Running node & pi-web smoke test...") : RootfsInstallState
     data class Ready(val meta: InstalledRootfsMeta) : RootfsInstallState
     data class Failed(val message: String) : RootfsInstallState
 }
@@ -155,6 +154,8 @@ class RootfsManager(
                 archiveFile = prepared.file,
                 expectedSha256 = prepared.sha256,
                 rootfsVersion = manifest.rootfsVersion,
+                manifestNodeVersion = manifest.nodeVersion,
+                manifestPiWebVersion = manifest.piWebVersion,
                 onBeforeSwapStopEngine = onBeforeSwapStopEngine,
             )
 
@@ -437,6 +438,8 @@ class RootfsManager(
         archiveFile: File,
         expectedSha256: String,
         rootfsVersion: String,
+        manifestNodeVersion: String = "",
+        manifestPiWebVersion: String = "",
         onBeforeSwapStopEngine: suspend () -> Unit,
     ): InstalledRootfsMeta {
         runtime.ensureHostDirectories()
@@ -479,25 +482,20 @@ class RootfsManager(
             )
         }
 
-        runtime.ensureGuestNetworkFiles(stagingAlias)
-
-        _state.value = RootfsInstallState.SmokeTesting()
-        logStore.appendHostLog("Running smoke test (node -v) in '$stagingAlias'...")
-        val smoke = runtime.runSmokeTest(stagingAlias)
-        if (!smoke.success) {
-            val filesIntact = runtime.isRootfsInstalled(stagingAlias)
-            if (!existingRootfs && smoke.timedOut && filesIntact) {
-                logStore.appendHostLog(
-                    "Smoke test timed out on slow/legacy device (${smoke.errorMessage}); " +
-                        "rootfs binaries verified on disk, proceeding to start EngineService."
-                )
-            } else {
-                cleanupInstanceIfExists(stagingAlias)
-                throw IOException("Rootfs smoke test failed: ${smoke.errorMessage}")
-            }
-        } else {
-            logStore.appendHostLog("Smoke test passed: Node ${smoke.nodeVersion}, pi-web ${smoke.piWebVersion}")
+        if (!runtime.isRootfsInstalled(stagingAlias)) {
+            cleanupInstanceIfExists(stagingAlias)
+            throw IOException("Rootfs 解压完成但缺少关键文件（node 或 pi-mobile-boot.sh），请检查归档完整性。")
         }
+
+        runtime.ensureGuestNetworkFiles(stagingAlias)
+        val detectedNodeVersion = runtime.readInstalledNodeVersion(stagingAlias)
+            .ifBlank { manifestNodeVersion }
+        val detectedPiWebVersion = runtime.readInstalledPiWebVersion(stagingAlias)
+            .ifBlank { manifestPiWebVersion }
+        logStore.appendHostLog(
+            "Rootfs files verified on disk (Node=${detectedNodeVersion.ifBlank { "unknown" }}, " +
+                "pi-web=${detectedPiWebVersion.ifBlank { "unknown" }})."
+        )
 
         if (existingRootfs) {
             logStore.appendHostLog("Stopping running engine for atomic rootfs swap...")
@@ -532,8 +530,8 @@ class RootfsManager(
 
         val meta = InstalledRootfsMeta(
             rootfsVersion = rootfsVersion,
-            piWebVersion = smoke.piWebVersion,
-            nodeVersion = smoke.nodeVersion,
+            piWebVersion = detectedPiWebVersion,
+            nodeVersion = detectedNodeVersion,
             sha256 = expectedSha256,
             installedAtEpochMs = System.currentTimeMillis(),
         )

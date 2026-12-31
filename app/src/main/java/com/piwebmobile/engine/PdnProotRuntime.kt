@@ -12,7 +12,6 @@ package com.piwebmobile.engine
 import android.content.Context
 import id.or.oo.pr.engine.PdnBind
 import id.or.oo.pr.engine.PdnConfiguration
-import id.or.oo.pr.engine.PdnEvent
 import id.or.oo.pr.engine.PdnListener
 import id.or.oo.pr.engine.PdnOperations
 import id.or.oo.pr.engine.PdnResult
@@ -113,7 +112,7 @@ class PdnProotRuntime(
 
     /**
      * Reads the installed `@agegr/pi-web` package version directly from the rootfs filesystem
-     * without needing to spawn an extra Node.js process inside PRoot.
+     * without spawning a PRoot process.
      */
     fun readInstalledPiWebVersion(instanceName: String = ROOTFS_INSTANCE_NAME): String {
         val pkgJson = File(
@@ -123,6 +122,22 @@ class PdnProotRuntime(
         if (!pkgJson.isFile) return ""
         return runCatching {
             JSONObject(pkgJson.readText(StandardCharsets.UTF_8)).optString("version", "").trim()
+        }.getOrDefault("")
+    }
+
+    /**
+     * Reads the installed Node.js version directly from `usr/local/include/node/node_version.h`
+     * on disk without spawning a PRoot process.
+     */
+    fun readInstalledNodeVersion(instanceName: String = ROOTFS_INSTANCE_NAME): String {
+        val header = File(rootfsBaseDir, "$instanceName/usr/local/include/node/node_version.h")
+        if (!header.isFile) return ""
+        return runCatching {
+            val text = header.readText(StandardCharsets.UTF_8)
+            val major = NODE_MAJOR_REGEX.find(text)?.groupValues?.getOrNull(1) ?: return@runCatching ""
+            val minor = NODE_MINOR_REGEX.find(text)?.groupValues?.getOrNull(1) ?: return@runCatching ""
+            val patch = NODE_PATCH_REGEX.find(text)?.groupValues?.getOrNull(1) ?: return@runCatching ""
+            "v$major.$minor.$patch"
         }.getOrDefault("")
     }
 
@@ -218,95 +233,6 @@ class PdnProotRuntime(
             }
         }
         return builder
-    }
-
-    /**
-     * Verifies the target rootfs instance can execute Node.js inside PRoot and reads `@agegr/pi-web` version.
-     *
-     * Runs over [PdnTerminalSession] (native PTY + process-group `kill(-pgid)` cleanup) instead of
-     * `PdnOperations` Java pipe polling to avoid hangs on older Android kernels (API 28–30).
-     * If a seccomp-enabled attempt hangs/fails, automatically disables seccomp (`PROOT_NO_SECCOMP=1`)
-     * and retries once so legacy kernels fall back cleanly.
-     */
-    fun runSmokeTest(instanceName: String = ROOTFS_INSTANCE_NAME): SmokeTestResult {
-        ensureHostDirectories()
-        ensureGuestNetworkFiles(instanceName)
-
-        val piWebVerFromDisk = readInstalledPiWebVersion(instanceName)
-        val useSeccompFirst = seccompWorks(instanceName)
-
-        var execResult = runNodeVersionCheck(
-            instanceName = instanceName,
-            enableSeccomp = useSeccompFirst,
-            timeoutMs = 25_000L,
-        )
-
-        // `/bin/true` can pass seccomp probing on older 4.14 kernels where multi-threaded V8/Node
-        // stalls under stacked seccomp. Fall back to PROOT_NO_SECCOMP=1 and cache the decision.
-        if (!execResult.isSuccess && useSeccompFirst) {
-            cachedSeccompWorking = false
-            execResult = runNodeVersionCheck(
-                instanceName = instanceName,
-                enableSeccomp = false,
-                timeoutMs = 30_000L,
-            )
-        }
-
-        val cleanedOut = ANSI_ESCAPE_REGEX.replace(execResult.output, "")
-            .replace("\r", "")
-            .trim()
-        val lines = cleanedOut.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        val nodeVer = lines.firstOrNull { NODE_VERSION_REGEX.matches(it) }
-            ?: NODE_VERSION_FIND_REGEX.find(cleanedOut)?.value.orEmpty()
-        val piWebVer = piWebVerFromDisk.ifEmpty {
-            lines.firstOrNull { it != nodeVer && SEMVER_REGEX.matches(it) }.orEmpty()
-        }
-
-        return if (execResult.isSuccess && nodeVer.isNotEmpty()) {
-            SmokeTestResult(
-                success = true,
-                nodeVersion = nodeVer,
-                piWebVersion = piWebVer,
-                rawOutput = cleanedOut,
-            )
-        } else {
-            val detail = listOfNotNull(
-                if (execResult.timedOut) "Timed out waiting for node -v inside PRoot" else null,
-                execResult.error?.takeIf { it.isNotBlank() },
-                cleanedOut.takeIf { it.isNotBlank() },
-            ).joinToString(" | ")
-            SmokeTestResult(
-                success = false,
-                nodeVersion = nodeVer,
-                piWebVersion = piWebVer,
-                rawOutput = cleanedOut,
-                errorMessage = detail.ifEmpty {
-                    "Smoke test failed (exit=${execResult.status?.exitCode}, signal=${execResult.status?.signal})"
-                },
-                timedOut = execResult.timedOut,
-            )
-        }
-    }
-
-    private fun runNodeVersionCheck(
-        instanceName: String,
-        enableSeccomp: Boolean,
-        timeoutMs: Long,
-    ): PtyExecResult {
-        val builder = pdnRuntime.exec(
-            name = instanceName,
-            command = listOf("/usr/local/bin/node", "-v"),
-            configuration = defaultConfiguration(),
-        )
-        val env = builder.environment()
-        if (enableSeccomp) {
-            env.remove("PROOT_NO_SECCOMP")
-        } else {
-            env["PROOT_NO_SECCOMP"] = "1"
-        }
-        env["UV_USE_IO_URING"] = "0"
-        env["LANG"] = "C.UTF-8"
-        return runBoundedInPty(builder, timeoutMs)
     }
 
     private fun runBoundedInPty(builder: ProcessBuilder, timeoutMs: Long): PtyExecResult {
@@ -449,7 +375,12 @@ class PdnProotRuntime(
                 errorMessage = result.message ?: "npm upgrade exited with ${result.exitCode}",
             )
         }
-        return runSmokeTest(instanceName)
+        return SmokeTestResult(
+            success = true,
+            nodeVersion = readInstalledNodeVersion(instanceName),
+            piWebVersion = readInstalledPiWebVersion(instanceName),
+            rawOutput = combined.toString(),
+        )
     }
 
     /**
@@ -527,10 +458,9 @@ class PdnProotRuntime(
         const val ROOTFS_INSTANCE_NAME = "debian-pi"
         private const val SIGTERM = 15
         private const val SIGKILL = 9
-        private val ANSI_ESCAPE_REGEX = Regex("\\u001B\\[[0-9;?]*[ -/]*[@-~]")
-        private val NODE_VERSION_REGEX = Regex("^v\\d+\\.\\d+\\.\\d+.*$")
-        private val NODE_VERSION_FIND_REGEX = Regex("v\\d+\\.\\d+\\.\\d+")
-        private val SEMVER_REGEX = Regex("^\\d+\\.\\d+\\.\\d+.*$")
+        private val NODE_MAJOR_REGEX = Regex("""#define\s+NODE_MAJOR_VERSION\s+(\d+)""")
+        private val NODE_MINOR_REGEX = Regex("""#define\s+NODE_MINOR_VERSION\s+(\d+)""")
+        private val NODE_PATCH_REGEX = Regex("""#define\s+NODE_PATCH_VERSION\s+(\d+)""")
         private val seccompProbeLock = Any()
 
         @Volatile

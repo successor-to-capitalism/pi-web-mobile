@@ -298,8 +298,7 @@ fun SettingsScreen(
     val isRootfsBusy = installState is RootfsInstallState.FetchingManifest ||
         installState is RootfsInstallState.Downloading ||
         installState is RootfsInstallState.Verifying ||
-        installState is RootfsInstallState.Extracting ||
-        installState is RootfsInstallState.SmokeTesting
+        installState is RootfsInstallState.Extracting
     val isAnyBusy = busyMessage != null || isRootfsBusy
 
     SelectionContainer {

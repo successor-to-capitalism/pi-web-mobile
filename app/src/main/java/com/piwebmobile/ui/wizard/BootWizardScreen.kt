@@ -85,8 +85,7 @@ fun BootWizardScreen(
     val isBusy = installState is RootfsInstallState.FetchingManifest ||
         installState is RootfsInstallState.Downloading ||
         installState is RootfsInstallState.Verifying ||
-        installState is RootfsInstallState.Extracting ||
-        installState is RootfsInstallState.SmokeTesting
+        installState is RootfsInstallState.Extracting
 
     fun copyText(label: String, text: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -336,11 +335,6 @@ private fun InstallProgressSection(
         is RootfsInstallState.Extracting -> {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             Text("解压阶段：${state.stage} ${state.detail}".trim())
-        }
-
-        is RootfsInstallState.SmokeTesting -> {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            Text(state.message)
         }
 
         is RootfsInstallState.Ready -> {

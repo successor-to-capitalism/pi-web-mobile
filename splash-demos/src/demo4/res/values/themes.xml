@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.SplashDemo" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#131A19</item>
-        <item name="android:colorBackground">#131A19</item>
+    <style name="Theme.SplashDemo" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFFFFF</item>
+        <item name="android:colorBackground">#FFFFFF</item>
     </style>
 </resources>

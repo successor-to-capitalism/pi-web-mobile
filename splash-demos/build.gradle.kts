@@ -33,25 +33,25 @@ android {
         create("demo2") {
             dimension = "demo"
             applicationIdSuffix = ".demo2"
-            versionNameSuffix = "-demo2-terminal"
+            versionNameSuffix = "-demo2-grid"
             buildConfigField("int", "DEMO_ID", "2")
         }
         create("demo3") {
             dimension = "demo"
             applicationIdSuffix = ".demo3"
-            versionNameSuffix = "-demo3-kinetic"
+            versionNameSuffix = "-demo3-compass"
             buildConfigField("int", "DEMO_ID", "3")
         }
         create("demo4") {
             dimension = "demo"
             applicationIdSuffix = ".demo4"
-            versionNameSuffix = "-demo4-aurora"
+            versionNameSuffix = "-demo4-split"
             buildConfigField("int", "DEMO_ID", "4")
         }
         create("demo5") {
             dimension = "demo"
             applicationIdSuffix = ".demo5"
-            versionNameSuffix = "-demo5-matrix"
+            versionNameSuffix = "-demo5-wave"
             buildConfigField("int", "DEMO_ID", "5")
         }
     }

@@ -61,10 +61,10 @@ jobs:
 
           declare -A DEMO_NAMES=(
             [demo1]="splash-demo1-swiss-minimal.apk"
-            [demo2]="splash-demo2-monochrome-terminal.apk"
-            [demo3]="splash-demo3-kinetic-paper.apk"
-            [demo4]="splash-demo4-pine-aurora.apk"
-            [demo5]="splash-demo5-blueprint-matrix.apk"
+            [demo2]="splash-demo2-swiss-grid.apk"
+            [demo3]="splash-demo3-swiss-compass.apk"
+            [demo4]="splash-demo4-swiss-split.apk"
+            [demo5]="splash-demo5-swiss-wave.apk"
           )
 
           for flavor in demo1 demo2 demo3 demo4 demo5; do

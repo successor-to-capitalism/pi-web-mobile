@@ -178,7 +178,7 @@ class WebTabManager(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val json = Json { ignoreUnknownKeys = true }
 
-    private var tabs = mutableListOf<ManagedTab>()
+    private val tabs = mutableListOf<ManagedTab>()
     private var activeTabId: String? = null
     private var restored = false
     private var loadedAfterAuth = false

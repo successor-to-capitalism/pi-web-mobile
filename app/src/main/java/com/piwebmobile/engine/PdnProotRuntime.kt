@@ -341,18 +341,21 @@ class PdnProotRuntime(
             val preloadRegex = Regex(
                 """Promise\.resolve\(\)\.then\((\w+)\.bind\(\1,$modId\)\)\.catch\(\(\)=>\{\}\)""",
             )
-            chunksDir.listFiles { f -> f.isFile && f.name.endsWith(".js") }?.forEach { chunk ->
-                val src = chunk.readText(StandardCharsets.UTF_8)
-                if (!src.contains("registerNodeInstrumentation")) return@forEach
-                if (src.contains("/*pi-mobile-deferred*/")) return@forEach
-                val replaced = preloadRegex.replaceFirst(src) { match ->
+            chunksDir.listFiles()
+                ?.filter { it.isFile && it.name.endsWith(".js") }
+                ?.forEach { chunk ->
+                    val src = chunk.readText(StandardCharsets.UTF_8)
+                    if (!src.contains("registerNodeInstrumentation")) return@forEach
+                    if (src.contains("/*pi-mobile-deferred*/")) return@forEach
+                    val match = preloadRegex.find(src) ?: return@forEach
                     val loaderVar = match.groupValues[1]
-                    "setTimeout(()=>{/*pi-mobile-deferred*/Promise.resolve().then($loaderVar.bind($loaderVar,$modId)).catch(()=>{})},2500).unref()"
+                    val replacement =
+                        "setTimeout(()=>{/*pi-mobile-deferred*/Promise.resolve().then($loaderVar.bind($loaderVar,$modId)).catch(()=>{})},2500).unref()"
+                    val replaced = src.replaceRange(match.range, replacement)
+                    if (replaced != src) {
+                        chunk.writeText(replaced, StandardCharsets.UTF_8)
+                    }
                 }
-                if (replaced != src) {
-                    chunk.writeText(replaced, StandardCharsets.UTF_8)
-                }
-            }
         }
     }
 

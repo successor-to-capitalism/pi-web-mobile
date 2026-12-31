@@ -3,7 +3,9 @@
 # - Official deb.debian.org base CLI tools (git, python3, ripgrep, fd, jq, openssh, etc.)
 # - Prebuilt official Node.js 22.x linux-arm64 binary + global `@agegr/pi-web`
 # - Container boot entrypoint `/usr/local/bin/pi-mobile-boot.sh`
-# - Trims non-runtime docs/man/locales/tests/source-maps to cut file count & speed up extraction
+# - Switches `@earendil-works/pi-coding-agent` to its official pre-bundled entry & defers
+#   startup SDK preload for fast cold boots under Android PRoot
+# - Pre-warms Node 22 V8 compile cache & trims non-runtime docs/man/locales/tests/source-maps
 FROM --platform=linux/arm64 debian:bookworm-slim
 
 ARG NODE_VERSION=22.24.0
@@ -51,10 +53,14 @@ RUN set -eux; \
     npm cache clean --force; \
     rm -rf /root/.npm /tmp/*
 
-# 4. Install boot script, prepare mount points & compile cache dir
+# 4. Install boot script & PRoot optimizer, prepare mount points, sticky /tmp & compile cache
 COPY pi-mobile-boot.sh /usr/local/bin/pi-mobile-boot.sh
-RUN chmod 0755 /usr/local/bin/pi-mobile-boot.sh \
-    && mkdir -p /workspace /root/.pi/agent /var/cache/node-compile-cache
+COPY optimize-pi-web.mjs /usr/local/bin/pi-mobile-optimize.mjs
+RUN chmod 0755 /usr/local/bin/pi-mobile-boot.sh /usr/local/bin/pi-mobile-optimize.mjs \
+    && mkdir -p /workspace /root/.pi/agent /var/cache/node-compile-cache /tmp /var/tmp \
+    && chmod 1777 /tmp /var/tmp \
+    && chmod 0700 /root \
+    && node /usr/local/bin/pi-mobile-optimize.mjs
 
 # 5. Trim non-runtime docs, man pages, locales, python tests, and source maps
 #    (keeps /usr/local/include/node/node_version.h so host app reads Node version from disk)
@@ -80,5 +86,8 @@ RUN set -eux; \
     find /usr/local/lib/node_modules/@agegr/pi-web/node_modules -type f \( -name '*.map' -o -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' \) -delete 2>/dev/null || true; \
     rm -rf /tmp/* /var/tmp/*
 
-# 6. Smoke test & warm initial V8 compile cache inside native ARM64 build environment
-RUN node -v && pi-web version
+# 6. Verify bundled SDK exports & pre-warm Node 22 V8 compile cache inside native ARM64 build environment
+RUN set -eux; \
+    node -v; \
+    pi-web version; \
+    node -e 'import("/usr/local/lib/node_modules/@agegr/pi-web/node_modules/@earendil-works/pi-coding-agent/dist/bundle/index.js").then(m => { if (typeof m.SessionManager !== "function" || typeof m.createAgentSession !== "function") { console.error("Bundle export check failed"); process.exit(1); } console.log("Bundled pi-coding-agent exports verified:", Object.keys(m).length); })'

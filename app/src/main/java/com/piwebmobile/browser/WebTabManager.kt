@@ -178,7 +178,7 @@ class WebTabManager(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val json = Json { ignoreUnknownKeys = true }
 
-    private val tabs = mutableListOf<ManagedTab>()
+    private var tabs = mutableListOf<ManagedTab>()
     private var activeTabId: String? = null
     private var restored = false
     private var loadedAfterAuth = false
@@ -186,6 +186,12 @@ class WebTabManager(
     private var webZoomPercent: Int = DEFAULT_WEB_ZOOM_PERCENT
     private var webLocaleTag: String = AppI18n.currentLocale().tag
     private var pendingPersistRunnable: Runnable? = null
+
+    @Volatile
+    private var preloadedTabsState: Pair<List<PersistedTabRecord>, String?>? = null
+
+    @Volatile
+    private var preloadStarted = false
 
     private val _snapshot = MutableStateFlow(TabPoolSnapshot())
     val snapshot: StateFlow<TabPoolSnapshot> = _snapshot.asStateFlow()
@@ -213,6 +219,22 @@ class WebTabManager(
     }
 
     /**
+     * Preloads persisted tab records from DataStore asynchronously during cold boot so
+     * [initializeAndLoadAfterAuth] can immediately open the active tab without waiting on disk I/O.
+     */
+    fun preloadPersistedTabs() {
+        if (restored || preloadStarted) return
+        preloadStarted = true
+        scope.launch {
+            val (savedJson, savedActiveId) = preferencesStore.loadSavedTabsState()
+            val records = savedJson?.let { raw ->
+                runCatching { json.decodeFromString<List<PersistedTabRecord>>(raw) }.getOrNull()
+            }.orEmpty().filter { it.url.isNotBlank() }
+            preloadedTabsState = records to savedActiveId
+        }
+    }
+
+    /**
      * Restores persisted tabs (or creates a default Pi-Web tab) and opens them once
      * the local server is authenticated. Must be called on the Main thread.
      */
@@ -226,52 +248,18 @@ class WebTabManager(
         }
 
         if (!restored) {
-            scope.launch {
-                val (savedJson, savedActiveId) = preferencesStore.loadSavedTabsState()
-                val restoredRecords = savedJson?.let { raw ->
-                    runCatching { json.decodeFromString<List<PersistedTabRecord>>(raw) }.getOrNull()
-                }.orEmpty().filter { it.url.isNotBlank() }
+            val preloaded = preloadedTabsState
+            if (preloaded != null) {
+                applyRestoredRecordsOnMain(preloaded.first, preloaded.second)
+            } else {
+                scope.launch {
+                    val (savedJson, savedActiveId) = preferencesStore.loadSavedTabsState()
+                    val restoredRecords = savedJson?.let { raw ->
+                        runCatching { json.decodeFromString<List<PersistedTabRecord>>(raw) }.getOrNull()
+                    }.orEmpty().filter { it.url.isNotBlank() }
 
-                mainHandler.post {
-                    if (!restored) {
-                        restored = true
-                        if (restoredRecords.isEmpty()) {
-                            createTabInternal(
-                                id = UUID.randomUUID().toString(),
-                                url = GeckoRuntimeHolder.DEFAULT_PI_WEB_URL,
-                                title = "Pi-Web",
-                                customName = null,
-                                lastUserSentence = "",
-                                select = true,
-                                loadImmediately = true,
-                            )
-                        } else {
-                            val targetId = savedActiveId?.takeIf { id -> restoredRecords.any { it.id == id } }
-                                ?: restoredRecords.first().id
-
-                            // Active-tab-first restoration: open and load ONLY the active tab immediately so
-                            // background tabs do not contend with the single PRoot Node.js server during cold start.
-                            // Background tabs remain lazy-hibernated with their saved viewState intact and wake
-                            // up seamlessly the moment the user selects them.
-                            restoredRecords.forEach { rec ->
-                                val isTarget = rec.id == targetId
-                                createTabInternal(
-                                    id = rec.id,
-                                    url = rec.url,
-                                    title = rec.title,
-                                    customName = rec.customName?.let { trimTabLabel(it) }?.ifEmpty { null },
-                                    lastUserSentence = trimTabLabel(rec.lastUserSentence),
-                                    select = isTarget,
-                                    loadImmediately = isTarget,
-                                    startHibernated = !isTarget,
-                                ).also {
-                                    it.currentViewState = rec.viewState
-                                    it.pendingRestoreState = rec.viewState
-                                }
-                            }
-                        }
-                        loadedAfterAuth = true
-                        emitSnapshotAndPersist()
+                    mainHandler.post {
+                        applyRestoredRecordsOnMain(restoredRecords, savedActiveId)
                     }
                 }
             }
@@ -285,6 +273,51 @@ class WebTabManager(
             updateActiveSessionFlow()
             emitSnapshotAndPersist()
         }
+    }
+
+    private fun applyRestoredRecordsOnMain(
+        restoredRecords: List<PersistedTabRecord>,
+        savedActiveId: String?,
+    ) {
+        if (restored) return
+        restored = true
+        if (restoredRecords.isEmpty()) {
+            createTabInternal(
+                id = UUID.randomUUID().toString(),
+                url = GeckoRuntimeHolder.DEFAULT_PI_WEB_URL,
+                title = "Pi-Web",
+                customName = null,
+                lastUserSentence = "",
+                select = true,
+                loadImmediately = true,
+            )
+        } else {
+            val targetId = savedActiveId?.takeIf { id -> restoredRecords.any { it.id == id } }
+                ?: restoredRecords.first().id
+
+            // Active-tab-first restoration: open and load ONLY the active tab immediately so
+            // background tabs do not contend with the single PRoot Node.js server during cold start.
+            // Background tabs remain lazy-hibernated with their saved viewState intact and wake
+            // up seamlessly the moment the user selects them.
+            restoredRecords.forEach { rec ->
+                val isTarget = rec.id == targetId
+                createTabInternal(
+                    id = rec.id,
+                    url = rec.url,
+                    title = rec.title,
+                    customName = rec.customName?.let { trimTabLabel(it) }?.ifEmpty { null },
+                    lastUserSentence = trimTabLabel(rec.lastUserSentence),
+                    select = isTarget,
+                    loadImmediately = isTarget,
+                    startHibernated = !isTarget,
+                ).also {
+                    it.currentViewState = rec.viewState
+                    it.pendingRestoreState = rec.viewState
+                }
+            }
+        }
+        loadedAfterAuth = true
+        emitSnapshotAndPersist()
     }
 
     fun createTab(

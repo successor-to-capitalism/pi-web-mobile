@@ -73,8 +73,13 @@ class MainActivity : ComponentActivity() {
             // Start cold-launch timing from this UI open when the engine is not already running
             if (EngineStateHolder.status.value.phase != EnginePhase.RUNNING) {
                 container.logStore.resetTimer()
+                // Clean stale temp files asynchronously on cold boot without blocking UI/engine start
+                lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    container.prootRuntime.cleanupStaleTempFiles()
+                }
             }
-            // Pre-initialize GeckoRuntime on Main thread while EngineService wakes up
+            // Parallel cold-boot pre-warming: GeckoRuntime + DataStore tabs + EngineService
+            container.webTabManager.preloadPersistedTabs()
             container.geckoRuntimeHolder.getOrCreateRuntime()
             EngineService.start(this)
         }

@@ -3,17 +3,23 @@
  *
  * Key responsibilities:
  * - Binds `/workspace` -> `filesDir/workspace` and `/root/.pi/agent` -> `filesDir/pi-agent`.
- * - Persists seccomp BPF acceleration probe result per device kernel fingerprint on disk so
- *   subsequent app restarts skip probing in 0ms; supports runtime fallback to `PROOT_NO_SECCOMP=1`.
- * - Enables Node 22 persistent `NODE_COMPILE_CACHE` and upgrades `/usr/local/bin/pi-mobile-boot.sh`
- *   in-place to launch `bin/next-server.js` directly (avoiding double-Node startup overhead).
+ * - Persists seccomp BPF acceleration probe result (including `PDN_PROFILE=1` kernel filter type
+ *   `stacked`/`full`/`native`) per kernel fingerprint on disk so subsequent restarts take 0ms.
+ * - Patches guest rootfs on disk (inspired by RikkaHub's `RootfsPatcher`): sticky `1777` on `/tmp`
+ *   & `/var/tmp`, `/etc/group` Android supplementary GIDs, `/etc/resolv.conf` & `/etc/hosts`,
+ *   fast direct-next boot script, `@earendil-works/pi-coding-agent` official pre-bundled entry,
+ *   and deferred `instrumentation-node` SDK preload.
+ * - Terminates PRoot process trees reliably using both `-pgid` and RikkaHub's `/proc` `TracerPid`
+ *   tracee scan so detached child processes never survive as port-holding orphans.
  * - Injects `PI_WEB_PASSWORD` exclusively via process env (never `--env` CLI args).
  */
 package com.piwebmobile.engine
 
 import android.content.Context
 import android.os.Build
+import android.system.ErrnoException
 import android.system.Os
+import android.system.OsConstants
 import id.or.oo.pr.engine.PdnBind
 import id.or.oo.pr.engine.PdnConfiguration
 import id.or.oo.pr.engine.PdnListener
@@ -29,6 +35,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 
@@ -135,8 +143,13 @@ class PdnProotRuntime(
         }.getOrDefault("")
     }
 
+    /**
+     * Patches guest networking, POSIX permissions, Android supplementary GIDs, fast boot script,
+     * and Pi-Web PRoot performance optimizations directly on disk (zero PRoot spawn overhead).
+     */
     fun ensureGuestNetworkFiles(instanceName: String = ROOTFS_INSTANCE_NAME) {
         val root = File(rootfsBaseDir, instanceName)
+        if (!root.isDirectory) return
         val etcDir = File(root, "etc")
         if (!etcDir.isDirectory) etcDir.mkdirs()
 
@@ -161,12 +174,106 @@ class PdnProotRuntime(
             )
         }
 
-        // Ensure persistent Node 22 V8 compile cache dir & fast boot script exist even on older rootfs
+        // RikkaHub RootfsPatcher practices: sticky 1777 on /tmp & /var/tmp + /etc/group Android GIDs
+        ensureTempDirPermissions(root)
+        ensureAndroidGroupNames(etcDir)
+
+        // Ensure persistent Node 22 V8 compile cache dir, fast boot script & pi-web PRoot optimizations
         val compileCacheDir = File(root, "var/cache/node-compile-cache")
         if (!compileCacheDir.isDirectory) {
             runCatching { compileCacheDir.mkdirs() }
         }
         ensureFastBootScript(root)
+        ensurePiWebProotOptimizations(root)
+    }
+
+    /**
+     * Cleans stale temporary files in PRoot temp dir and guest `/tmp` (without following symlinks).
+     * Should be called only on cold app boot before starting the engine.
+     */
+    fun cleanupStaleTempFiles(instanceName: String = ROOTFS_INSTANCE_NAME) {
+        val root = File(rootfsBaseDir, instanceName)
+        if (!root.isDirectory) return
+        deleteDirContentsNoFollow(File(root, "tmp"))
+        val varDir = File(root, "var")
+        if (varDir.isDirectory && !Files.isSymbolicLink(varDir.toPath())) {
+            deleteDirContentsNoFollow(File(varDir, "tmp"))
+        }
+    }
+
+    private fun deleteDirContentsNoFollow(dir: File) {
+        val path = dir.toPath()
+        if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) return
+        runCatching {
+            dir.listFiles()?.forEach { child ->
+                deleteRecursivelyNoFollow(child)
+            }
+        }
+    }
+
+    private fun deleteRecursivelyNoFollow(file: File) {
+        val path = file.toPath()
+        if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            file.listFiles()?.forEach { deleteRecursivelyNoFollow(it) }
+        }
+        runCatching { Files.deleteIfExists(path) }
+    }
+
+    private fun ensureTempDirPermissions(root: File) {
+        listOf("tmp", "var/tmp", "root").forEach { rel ->
+            val dir = File(root, rel)
+            if (!Files.isSymbolicLink(dir.toPath()) && !dir.isDirectory) {
+                runCatching { dir.mkdirs() }
+            }
+        }
+        // Sticky bit 01777 (decimal 1023) is required by CLI tools creating Unix sockets in /tmp
+        listOf(File(root, "tmp"), File(root, "var/tmp")).forEach { dir ->
+            if (!Files.isSymbolicLink(dir.toPath()) && dir.isDirectory) {
+                runCatching { Os.chmod(dir.absolutePath, 0x3FF) }
+            }
+        }
+        val rootHome = File(root, "root")
+        if (!Files.isSymbolicLink(rootHome.toPath()) && rootHome.isDirectory) {
+            runCatching { Os.chmod(rootHome.absolutePath, 0x1C0) } // 0700
+        }
+    }
+
+    private fun ensureAndroidGroupNames(etcDir: File) {
+        val statusFile = File("/proc/self/status")
+        if (!statusFile.isFile) return
+        val groupIds = runCatching {
+            statusFile.useLines { lines ->
+                val line = lines.firstOrNull { it.startsWith("Groups:") } ?: return@useLines emptyList()
+                line.removePrefix("Groups:")
+                    .trim()
+                    .split(WHITESPACE_REGEX)
+                    .mapNotNull { it.toLongOrNull() }
+                    .filter { it > 0L }
+                    .distinct()
+            }
+        }.getOrDefault(emptyList())
+        if (groupIds.isEmpty()) return
+
+        runCatching {
+            val groupFile = File(etcDir, "group")
+            if (!groupFile.exists()) {
+                groupFile.writeText("root:x:0:\n", StandardCharsets.UTF_8)
+            }
+            val existingLines = groupFile.readLines(StandardCharsets.UTF_8)
+            val existingIds = existingLines.mapNotNull { it.split(':').getOrNull(2)?.toLongOrNull() }.toSet()
+            val existingNames = existingLines.mapNotNull { it.substringBefore(':').takeIf { n -> n.isNotBlank() } }.toSet()
+            val additions = groupIds
+                .filter { it !in existingIds }
+                .map { id ->
+                    val baseName = "android_gid_$id"
+                    val name = if (baseName in existingNames) "${baseName}_pi" else baseName
+                    "$name:x:$id:"
+                }
+            if (additions.isEmpty()) return@runCatching
+            val currentText = groupFile.readText(StandardCharsets.UTF_8)
+            val prefix = if (currentText.isNotEmpty() && !currentText.endsWith("\n")) "\n" else ""
+            groupFile.appendText(prefix + additions.joinToString("\n") + "\n", StandardCharsets.UTF_8)
+        }
     }
 
     private fun ensureFastBootScript(root: File) {
@@ -179,6 +286,73 @@ class PdnProotRuntime(
         runCatching {
             bootScript.writeText(FAST_BOOT_SCRIPT, StandardCharsets.UTF_8)
             bootScript.setExecutable(true, false)
+        }
+    }
+
+    /**
+     * Applies two high-impact PRoot startup optimizations in-place (works on both existing
+     * and freshly installed Rootfs, and re-applies cleanly after `npm install -g @agegr/pi-web@latest`):
+     * 1. Points `@earendil-works/pi-coding-agent` entry to its official pre-bundled
+     *    `./dist/bundle/index.js` (24 chunks vs 366+ files, cutting PRoot ptrace syscalls by ~10x).
+     * 2. Defers Next.js `instrumentation-node` startup SDK preload by 2500ms so `/api/web-auth`
+     *    and initial `/` HTML answer immediately.
+     */
+    private fun ensurePiWebProotOptimizations(root: File) {
+        val piWebDir = File(root, "usr/local/lib/node_modules/@agegr/pi-web")
+        if (!piWebDir.isDirectory) return
+
+        // 1. Switch @earendil-works/pi-coding-agent to its official dist/bundle/index.js
+        runCatching {
+            val agentDir = File(piWebDir, "node_modules/@earendil-works/pi-coding-agent")
+            val bundleEntry = File(agentDir, "dist/bundle/index.js")
+            val pkgJsonFile = File(agentDir, "package.json")
+            if (bundleEntry.isFile && pkgJsonFile.isFile) {
+                val raw = pkgJsonFile.readText(StandardCharsets.UTF_8)
+                val pkg = JSONObject(raw)
+                var changed = false
+                if (pkg.optString("main") != "./dist/bundle/index.js") {
+                    pkg.put("main", "./dist/bundle/index.js")
+                    changed = true
+                }
+                val exportsObj = pkg.optJSONObject("exports")
+                val dotExport = exportsObj?.opt(".")
+                if (dotExport is String && dotExport != "./dist/bundle/index.js") {
+                    exportsObj.put(".", "./dist/bundle/index.js")
+                    changed = true
+                } else if (dotExport is JSONObject && dotExport.optString("import") != "./dist/bundle/index.js") {
+                    dotExport.put("import", "./dist/bundle/index.js")
+                    changed = true
+                }
+                if (changed) {
+                    pkgJsonFile.writeText(pkg.toString(2) + "\n", StandardCharsets.UTF_8)
+                }
+            }
+        }
+
+        // 2. Defer startup preload in Next.js instrumentation chunk so /api/web-auth responds right away
+        runCatching {
+            val serverDir = File(piWebDir, ".next/server")
+            val instFile = File(serverDir, "instrumentation.js")
+            val chunksDir = File(serverDir, "chunks")
+            if (!instFile.isFile || !chunksDir.isDirectory) return@runCatching
+
+            val instSrc = instFile.readText(StandardCharsets.UTF_8)
+            val modId = INST_AGENT_MOD_REGEX.find(instSrc)?.groupValues?.getOrNull(1) ?: return@runCatching
+            val preloadRegex = Regex(
+                """Promise\.resolve\(\)\.then\((\w+)\.bind\(\1,$modId\)\)\.catch\(\(\)=>\{\}\)""",
+            )
+            chunksDir.listFiles { f -> f.isFile && f.name.endsWith(".js") }?.forEach { chunk ->
+                val src = chunk.readText(StandardCharsets.UTF_8)
+                if (!src.contains("registerNodeInstrumentation")) return@forEach
+                if (src.contains("/*pi-mobile-deferred*/")) return@forEach
+                val replaced = preloadRegex.replaceFirst(src) { match ->
+                    val loaderVar = match.groupValues[1]
+                    "setTimeout(()=>{/*pi-mobile-deferred*/Promise.resolve().then($loaderVar.bind($loaderVar,$modId)).catch(()=>{})},2500).unref()"
+                }
+                if (replaced != src) {
+                    chunk.writeText(replaced, StandardCharsets.UTF_8)
+                }
+            }
         }
     }
 
@@ -259,7 +433,8 @@ class PdnProotRuntime(
         synchronized(seccompProbeLock) {
             cachedSeccompWorking = false
             lastSeccompSource = "runtime-fallback"
-            persistSeccompDecision(false)
+            lastKernelFilterMode = "off"
+            persistSeccompDecision(false, "off")
         }
     }
 
@@ -271,16 +446,19 @@ class PdnProotRuntime(
             false -> "OFF(PROOT_NO_SECCOMP=1)"
             null -> "UNSET"
         }
-        return "seccomp=$state($lastSeccompSource)"
+        val filterPart = lastKernelFilterMode?.let { ",filter=$it" }.orEmpty()
+        return "seccomp=$state($lastSeccompSource$filterPart)"
     }
 
     fun bootModeDebugLabel(instanceName: String = ROOTFS_INSTANCE_NAME): String {
         val pkgDir = File(rootfsBaseDir, "$instanceName/usr/local/lib/node_modules/@agegr/pi-web")
-        return if (File(pkgDir, "bin/next-server.js").isFile && File(pkgDir, ".next").isDirectory) {
-            "direct-next"
-        } else {
-            "pi-web-wrapper"
-        }
+        val directNext = File(pkgDir, "bin/next-server.js").isFile && File(pkgDir, ".next").isDirectory
+        val agentPkg = File(pkgDir, "node_modules/@earendil-works/pi-coding-agent/package.json")
+        val bundledAgent = runCatching {
+            agentPkg.isFile && agentPkg.readText(StandardCharsets.UTF_8).contains("dist/bundle/index.js")
+        }.getOrDefault(false)
+        val base = if (directNext) "direct-next" else "pi-web-wrapper"
+        return if (bundledAgent) "$base+bundle" else base
     }
 
     private fun runBoundedInPty(builder: ProcessBuilder, timeoutMs: Long): PtyExecResult {
@@ -358,7 +536,8 @@ class PdnProotRuntime(
     }
 
     /**
-     * Upgrades `@agegr/pi-web` globally inside the container using the official npmjs registry.
+     * Upgrades `@agegr/pi-web` globally inside the container using the official npmjs registry,
+     * then immediately re-applies PRoot bundle/defer optimizations.
      */
     fun upgradePiWebLatest(
         extraEnv: Map<String, String> = emptyMap(),
@@ -423,6 +602,10 @@ class PdnProotRuntime(
                 errorMessage = result.message ?: "npm upgrade exited with ${result.exitCode}",
             )
         }
+
+        // Re-apply bundle & deferred instrumentation patches on the newly upgraded @agegr/pi-web
+        ensureGuestNetworkFiles(instanceName)
+
         return SmokeTestResult(
             success = true,
             nodeVersion = readInstalledNodeVersion(instanceName),
@@ -432,30 +615,39 @@ class PdnProotRuntime(
     }
 
     /**
-     * Terminates an entire PRoot + Node process group safely:
-     * sends SIGTERM to `-pgid`, waits up to [gracePeriodMs], then sends SIGKILL to `-pgid`.
+     * Terminates an entire PRoot + Node process tree safely (combining `-pgid` and RikkaHub's
+     * `/proc` `TracerPid` tracee scan so no detached guest child survives as an orphan):
+     * 1. Sends `SIGTERM` to the process group via `PtyNative.signal(pid, SIGTERM)` (which invokes `kill(-pid, SIGTERM)`).
+     * 2. Waits up to [gracePeriodMs] for clean exit.
+     * 3. If still alive, sends `SIGKILL` to every tracee whose `TracerPid == pid` via `Os.kill`
+     *    BEFORE killing PRoot itself (preventing untraced orphan survivors), then `SIGKILL` to `-pgid`.
      */
     fun terminateProcessGroup(session: PdnTerminalSession, gracePeriodMs: Long = 1_000L) {
         val pid = session.pid
         try {
-            if (session.poll() == null) {
-                PtyNative.signal(pid, SIGTERM)
+            if (pid > 1 && runCatching { session.poll() }.getOrNull() == null) {
+                runCatching { PtyNative.signal(pid, SIGTERM) }
                 val exited = runCatching { session.waitFor(gracePeriodMs) }.getOrNull()
                 if (exited == null && runCatching { session.poll() }.getOrNull() == null) {
-                    PtyNative.signal(pid, SIGKILL)
+                    terminateTracedChildren(pid, OsConstants.SIGKILL)
+                    runCatching { PtyNative.signal(pid, SIGKILL) }
                     runCatching { session.waitFor(1_000L) }
                 }
             }
         } catch (_: Throwable) {
-            runCatching { PtyNative.signal(pid, SIGKILL) }
+            if (pid > 1) {
+                terminateTracedChildren(pid, OsConstants.SIGKILL)
+                runCatching { PtyNative.signal(pid, SIGKILL) }
+            }
         } finally {
             runCatching { session.close() }
         }
     }
 
     /**
-     * Probes ONCE per device/kernel fingerprint whether PRoot seccomp BPF acceleration works
-     * and persists the decision on disk so future app restarts take 0ms.
+     * Probes ONCE per device/kernel fingerprint whether PRoot seccomp BPF acceleration works,
+     * enabling `PDN_PROFILE=1` strictly on this short probe to record the kernel's actual filter
+     * mode (`stacked` / `full` / `native`), then persists the decision on disk for 0ms reuse.
      */
     private fun configureSeccompEnv(env: MutableMap<String, String>, instanceName: String) {
         if (seccompWorks(instanceName)) {
@@ -471,9 +663,10 @@ class PdnProotRuntime(
             cachedSeccompWorking?.let { return it }
 
             // Fast path: reuse persisted kernel-scoped decision (0ms on subsequent app launches)
-            readPersistedSeccompDecision()?.let { persisted ->
+            readPersistedSeccompDecision()?.let { (persisted, filterMode) ->
                 cachedSeccompWorking = persisted
                 lastSeccompSource = "disk-cache"
+                lastKernelFilterMode = filterMode
                 return persisted
             }
 
@@ -490,11 +683,16 @@ class PdnProotRuntime(
                     configuration = defaultConfiguration(),
                 )
                 builder.environment().remove("PROOT_NO_SECCOMP")
+                // Zero-cost diagnostic on the short probe only: logs `pdn-profile filter=stacked|full|native`
+                builder.environment()["PDN_PROFILE"] = "1"
                 runBoundedInPty(builder, 8_000L)
             }
             val probeRes = probeAttempt.getOrNull()
             val works = probeRes?.isSuccess == true
             val probeMs = (System.nanoTime() - probeStartNs) / 1_000_000L
+            val detectedFilter = probeRes?.output?.let { out ->
+                PDN_FILTER_REGEX.find(out)?.groupValues?.getOrNull(1)
+            }
             val detail = when {
                 probeAttempt.isFailure -> {
                     val t = probeAttempt.exceptionOrNull()
@@ -508,38 +706,42 @@ class PdnProotRuntime(
             }
             cachedSeccompWorking = works
             lastSeccompSource = "probed:${probeMs}ms:$detail"
-            persistSeccompDecision(works)
+            lastKernelFilterMode = detectedFilter
+            persistSeccompDecision(works, detectedFilter)
             return works
         }
     }
 
     private fun currentKernelFingerprint(): String {
         val kernelRelease = runCatching { Os.uname().release }.getOrDefault("unknown")
-        // v3 invalidates stale false-negative errors caused by API 33+ method usage on older Androids
-        return "v3|${Build.FINGERPRINT}|$kernelRelease"
+        // v4 adds persisted PDN kernel filter mode (`stacked`/`full`/`native`) from PDN_PROFILE=1 probe
+        return "v4|${Build.FINGERPRINT}|$kernelRelease"
     }
 
-    private fun readPersistedSeccompDecision(): Boolean? {
+    private fun readPersistedSeccompDecision(): Pair<Boolean, String?>? {
         if (!seccompCacheFile.isFile) return null
         return runCatching {
             val lines = seccompCacheFile.readLines(StandardCharsets.UTF_8)
             if (lines.size >= 2 && lines[0] == currentKernelFingerprint()) {
-                when (lines[1].trim()) {
+                val works = when (lines[1].trim()) {
                     "1" -> true
                     "0" -> false
                     else -> null
-                }
+                } ?: return@runCatching null
+                val filterMode = lines.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() }
+                works to filterMode
             } else {
                 null
             }
         }.getOrNull()
     }
 
-    private fun persistSeccompDecision(works: Boolean) {
+    private fun persistSeccompDecision(works: Boolean, filterMode: String?) {
         runCatching {
             seccompCacheFile.parentFile?.mkdirs()
+            val filterLine = filterMode.orEmpty()
             seccompCacheFile.writeText(
-                "${currentKernelFingerprint()}\n${if (works) "1" else "0"}\n",
+                "${currentKernelFingerprint()}\n${if (works) "1" else "0"}\n$filterLine\n",
                 StandardCharsets.UTF_8,
             )
         }
@@ -565,6 +767,11 @@ class PdnProotRuntime(
         private val NODE_MAJOR_REGEX = Regex("""#define\s+NODE_MAJOR_VERSION\s+(\d+)""")
         private val NODE_MINOR_REGEX = Regex("""#define\s+NODE_MINOR_VERSION\s+(\d+)""")
         private val NODE_PATCH_REGEX = Regex("""#define\s+NODE_PATCH_VERSION\s+(\d+)""")
+        private val WHITESPACE_REGEX = Regex("\\s+")
+        private val PDN_FILTER_REGEX = Regex("""pdn-profile\s+filter=([a-z]+)""")
+        private val INST_AGENT_MOD_REGEX = Regex(
+            """(\d+):\w+=>\{\w+\.exports=import\("@earendil-works/pi-coding-agent"\)\}""",
+        )
         private val seccompProbeLock = Any()
 
         @Volatile
@@ -572,6 +779,54 @@ class PdnProotRuntime(
 
         @Volatile
         private var lastSeccompSource: String = "unset"
+
+        @Volatile
+        private var lastKernelFilterMode: String? = null
+
+        /**
+         * Scans `/proc/<pid>/status` for processes traced by [tracerPid] (RikkaHub `ProotTermination`
+         * strategy) and sends [signal] directly via `Os.kill`. Runs multiple short passes when killing
+         * so newly forked tracees cannot escape.
+         */
+        fun terminateTracedChildren(tracerPid: Int, signal: Int) {
+            if (tracerPid <= 1) return
+            val rounds = if (signal == OsConstants.SIGKILL) 3 else 1
+            repeat(rounds) { round ->
+                val tracees = traceesOf(tracerPid)
+                if (tracees.isEmpty()) return
+                tracees.forEach { childPid ->
+                    try {
+                        Os.kill(childPid, signal)
+                    } catch (_: ErrnoException) {
+                        // Already exited
+                    }
+                }
+                if (round < rounds - 1) {
+                    runCatching { Thread.sleep(40L) }
+                }
+            }
+        }
+
+        private fun traceesOf(tracerPid: Int): List<Int> {
+            val entries = File("/proc").listFiles() ?: return emptyList()
+            val result = mutableListOf<Int>()
+            for (dir in entries) {
+                val pid = dir.name.toIntOrNull() ?: continue
+                if (pid == tracerPid) continue
+                val tracer = runCatching {
+                    File(dir, "status").useLines { lines ->
+                        lines.firstOrNull { it.startsWith("TracerPid:") }
+                            ?.substringAfter(':')
+                            ?.trim()
+                            ?.toIntOrNull()
+                    }
+                }.getOrNull()
+                if (tracer == tracerPid) {
+                    result.add(pid)
+                }
+            }
+            return result
+        }
 
         private const val FAST_BOOT_SCRIPT = """#!/usr/bin/env bash
 set -euo pipefail

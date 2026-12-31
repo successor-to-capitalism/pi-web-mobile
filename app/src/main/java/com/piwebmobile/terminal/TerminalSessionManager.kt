@@ -509,6 +509,7 @@ class TerminalSessionManager(
                 runCatching { PtyNative.signal(pid, 15) } // SIGTERM to -pgid
                 kotlinx.coroutines.delay(400L)
                 if (session.isRunning) {
+                    PdnProotRuntime.terminateTracedChildren(pid, android.system.OsConstants.SIGKILL)
                     runCatching { PtyNative.signal(pid, 9) } // SIGKILL to -pgid
                 }
             }

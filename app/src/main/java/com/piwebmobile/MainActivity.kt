@@ -40,7 +40,9 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.piwebmobile.app.PiWebMobileApp
 import com.piwebmobile.data.ScreenOrientationMode
+import com.piwebmobile.engine.EnginePhase
 import com.piwebmobile.engine.EngineService
+import com.piwebmobile.engine.EngineStateHolder
 import com.piwebmobile.i18n.AppI18n
 import com.piwebmobile.i18n.LocalAppLocale
 import com.piwebmobile.i18n.LocalAppStrings
@@ -68,6 +70,10 @@ class MainActivity : ComponentActivity() {
         val container = (application as PiWebMobileApp).container
         val rootfsReadyOnBoot = container.rootfsManager.isInstalled()
         if (rootfsReadyOnBoot) {
+            // Start cold-launch timing from this UI open when the engine is not already running
+            if (EngineStateHolder.status.value.phase != EnginePhase.RUNNING) {
+                container.logStore.resetTimer()
+            }
             // Pre-initialize GeckoRuntime on Main thread while EngineService wakes up
             container.geckoRuntimeHolder.getOrCreateRuntime()
             EngineService.start(this)

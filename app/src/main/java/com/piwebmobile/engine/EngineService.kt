@@ -115,6 +115,7 @@ class EngineService : Service() {
                         intentionalStop = true
                         stopProcessLocked(gracePeriodMs = 900L)
                         intentionalStop = false
+                        container.logStore.resetTimer()
                         startProcessLocked(isRecovery = false)
                     }
                 }
@@ -211,6 +212,8 @@ class EngineService : Service() {
         updateNotification(EngineStateHolder.status.value)
 
         try {
+            // Reset relative log timer for each fresh boot/restart (unless MainActivity just reset it)
+            container.logStore.resetTimer(onlyIfOlderThanMs = if (isRecovery) 0L else 5_000L)
             val buildStartNanos = System.nanoTime()
             val builder = runtime.buildPiWebServerProcess(
                 piWebPassword = secret,
@@ -228,7 +231,7 @@ class EngineService : Service() {
             while (readySignalChannel.tryReceive().isSuccess) { /* drain stale signal */ }
 
             container.logStore.appendHostLog(
-                "Pi-Web container started (pgid=${session.pid}, prep=${prepareMs}ms, " +
+                "Pi-Web container started (pgid=${session.pid}, prep=${EngineLogStore.formatDuration(prepareMs)}, " +
                     "${runtime.seccompDebugStatus()}, mode=${runtime.bootModeDebugLabel()}, " +
                     "loopback=${BuildConfig.PI_WEB_HOST}:${BuildConfig.PI_WEB_PORT})"
             )
@@ -289,7 +292,7 @@ class EngineService : Service() {
                                 if (!readyLineLoggedInBoot) {
                                     readyLineLoggedInBoot = true
                                     val bootMs = (System.nanoTime() - processStartNanos) / 1_000_000L
-                                    container.logStore.appendHostLog("PTY printed Ready (boot=+${bootMs}ms)")
+                                    container.logStore.appendHostLog("PTY printed Ready (boot=+${EngineLogStore.formatDuration(bootMs)})")
                                 }
                                 readySignalChannel.trySend(Unit)
                             }
@@ -347,7 +350,7 @@ class EngineService : Service() {
                     if (justBecameRunning) {
                         val bootMs = (System.nanoTime() - processStartNanos) / 1_000_000L
                         container.logStore.appendHostLog(
-                            "Engine RUNNING /api/web-auth ok (boot=+${bootMs}ms, ${container.prootRuntime.seccompDebugStatus()})"
+                            "Engine RUNNING /api/web-auth ok (boot=+${EngineLogStore.formatDuration(bootMs)}, ${container.prootRuntime.seccompDebugStatus()})"
                         )
                     }
 

@@ -146,7 +146,7 @@ class GeckoRuntimeHolder(
             val runtime = GeckoRuntime.create(appContext, settings)
             val runtimeMs = (System.nanoTime() - runtimeStartNs) / 1_000_000L
             runtimeInstance = runtime
-            logStore.appendHostLog("GeckoRuntime created in ${runtimeMs}ms.")
+            logStore.appendHostLog("GeckoRuntime created in ${EngineLogStore.formatDuration(runtimeMs)}.")
             installAuthExtension(runtime)
             return runtime
         }
@@ -181,7 +181,9 @@ class GeckoRuntimeHolder(
             _authState.value = WebAuthState.Authenticated
             logStore.appendHostLog(
                 "GeckoView silent authentication succeeded (cookie=${signedCookie.name}, " +
-                    "http=${httpMs}ms, inject=${injectMs}ms, total=${totalMs}ms)."
+                    "http=${EngineLogStore.formatDuration(httpMs)}, " +
+                    "inject=${EngineLogStore.formatDuration(injectMs)}, " +
+                    "total=${EngineLogStore.formatDuration(totalMs)})."
             )
             if (forceRefresh) {
                 _authRefreshedEvents.tryEmit(Unit)

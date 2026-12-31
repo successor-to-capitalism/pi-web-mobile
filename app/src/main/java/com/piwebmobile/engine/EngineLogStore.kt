@@ -7,6 +7,9 @@
 package com.piwebmobile.engine
 
 import java.nio.charset.StandardCharsets
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,7 +28,9 @@ class EngineLogStore(
     private val maxRawBytes: Int = 128 * 1024,
 ) {
     private val lock = Any()
-    private val originNanos: Long = System.nanoTime()
+
+    @Volatile
+    private var originNanos: Long = System.nanoTime()
     private val lines = ArrayDeque<String>(maxLines)
     private val rawChunks = ArrayDeque<ByteArray>()
     private var rawByteCount = 0
@@ -40,9 +45,26 @@ class EngineLogStore(
     )
     val rawStream: SharedFlow<ByteArray> = _rawStream.asSharedFlow()
 
+    /**
+     * Resets the relative elapsed timer (`+...`) to now.
+     * When [onlyIfOlderThanMs] > 0, skips resetting if the timer was already reset recently
+     * (so `GeckoRuntime` init and `EngineService` startup share the same cold-start zero point).
+     */
+    fun resetTimer(onlyIfOlderThanMs: Long = 0L) {
+        val now = System.nanoTime()
+        synchronized(lock) {
+            if (onlyIfOlderThanMs > 0L) {
+                val ageMs = (now - originNanos) / 1_000_000L
+                if (ageMs in 0L until onlyIfOlderThanMs) return
+            }
+            originNanos = now
+        }
+    }
+
     fun appendHostLog(message: String) {
-        val elapsedMs = (System.nanoTime() - originNanos) / 1_000_000L
-        val line = "[host +${elapsedMs}ms] ${authSecretManager.redact(message)}"
+        val elapsedMs = ((System.nanoTime() - originNanos) / 1_000_000L).coerceAtLeast(0L)
+        val wallClock = formatWallClockNow()
+        val line = "[host $wallClock +${formatDuration(elapsedMs)}] ${authSecretManager.redact(message)}"
         val bytes = "$line\r\n".toByteArray(StandardCharsets.UTF_8)
         appendRaw(bytes)
     }
@@ -91,7 +113,31 @@ class EngineLogStore(
             lines.clear()
             rawChunks.clear()
             rawByteCount = 0
+            originNanos = System.nanoTime()
             _recentLines.value = emptyList()
+        }
+    }
+
+    companion object {
+        private val clockFormatter = object : ThreadLocal<SimpleDateFormat>() {
+            override fun initialValue(): SimpleDateFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
+        }
+
+        private fun formatWallClockNow(): String =
+            runCatching { clockFormatter.get()?.format(Date()).orEmpty() }.getOrDefault("")
+
+        fun formatDuration(ms: Long): String {
+            val safe = ms.coerceAtLeast(0L)
+            return when {
+                safe < 1_000L -> "${safe}ms"
+                safe < 60_000L -> String.format(Locale.US, "%.2fs", safe / 1000.0)
+                else -> {
+                    val totalSec = safe / 1000L
+                    val mins = totalSec / 60L
+                    val secs = totalSec % 60L
+                    String.format(Locale.US, "%dm%02ds", mins, secs)
+                }
+            }
         }
     }
 }

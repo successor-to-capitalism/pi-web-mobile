@@ -336,6 +336,18 @@ class TerminalSessionManager(
         return activeTabId == TerminalPoolSnapshot.ENGINE_LOGS_TAB_ID
     }
 
+    fun copyEngineLogsToClipboard(): Boolean {
+        val rawLines = logStore.recentLines.value
+        if (rawLines.isEmpty()) return false
+        val cleaned = rawLines
+            .joinToString("\n") { ANSI_ESCAPE_REGEX.replace(it, "") }
+            .trim()
+        if (cleaned.isEmpty()) return false
+        val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+        cm.setPrimaryClip(ClipData.newPlainText("Pi-Web Engine Logs", cleaned))
+        return true
+    }
+
     fun pasteFromClipboard() {
         runOnMain {
             if (isActiveTabReadOnly()) return@runOnMain
@@ -526,5 +538,6 @@ class TerminalSessionManager(
         private const val TAG = "PiWebTerminal"
         const val MIN_FONT_SIZE_SP = 8
         const val MAX_FONT_SIZE_SP = 26
+        private val ANSI_ESCAPE_REGEX = Regex("\\u001B\\[[0-9;?]*[ -/]*[@-~]")
     }
 }

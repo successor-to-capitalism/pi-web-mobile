@@ -37,6 +37,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Keyboard
@@ -276,16 +277,43 @@ fun TerminalScreen(
                                 tint = if (isRootfsInstalled) ComposeColor.White else ComposeColor.White.copy(alpha = 0.35f),
                             )
                         }
-                        IconButton(
-                            onClick = { manager.pasteFromClipboard() },
-                            enabled = !isReadOnly,
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.ContentPaste,
-                                contentDescription = s.cdPaste,
-                                tint = if (!isReadOnly) ComposeColor.White else ComposeColor.White.copy(alpha = 0.35f),
-                            )
+                        if (isReadOnly) {
+                            IconButton(
+                                onClick = {
+                                    val copied = manager.copyEngineLogsToClipboard()
+                                    if (copied) {
+                                        Toast.makeText(
+                                            context,
+                                            AppI18n.strings().copiedToClipboard,
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    } else {
+                                        Toast.makeText(
+                                            context,
+                                            AppI18n.strings().wizardNoLogs,
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = s.wizardCopyLogs,
+                                    tint = ComposeColor.White,
+                                )
+                            }
+                        } else {
+                            IconButton(
+                                onClick = { manager.pasteFromClipboard() },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentPaste,
+                                    contentDescription = s.cdPaste,
+                                    tint = ComposeColor.White,
+                                )
+                            }
                         }
                         IconButton(
                             onClick = { manager.clearActiveScreen() },
@@ -409,8 +437,10 @@ fun TerminalScreen(
                                     ViewGroup.LayoutParams.MATCH_PARENT,
                                 )
                                 setBackgroundColor(Color.BLACK)
-                                isFocusable = !tabReadOnly
-                                isFocusableInTouchMode = !tabReadOnly
+                                // Keep focusable even on read-only Engine Logs so Termux
+                                // startTextSelectionMode() can call requestFocus() for long-press copy.
+                                isFocusable = true
+                                isFocusableInTouchMode = true
                                 setTerminalViewClient(viewClient)
                                 // CRITICAL: setTextSize initializes mRenderer before attachSession/updateSize
                                 val initialPx = spToPx(snapshot.fontSizeSp)
@@ -427,8 +457,8 @@ fun TerminalScreen(
                         },
                         update = { view ->
                             terminalViewRef = view
-                            view.isFocusable = !tabReadOnly
-                            view.isFocusableInTouchMode = !tabReadOnly
+                            view.isFocusable = true
+                            view.isFocusableInTouchMode = true
                             val desiredPx = spToPx(snapshot.fontSizeSp)
                             if (view.mRenderer == null || appliedTextSizePx != desiredPx) {
                                 view.setTextSize(desiredPx)

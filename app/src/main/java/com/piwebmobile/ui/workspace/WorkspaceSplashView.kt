@@ -1,10 +1,13 @@
 /**
- * Demo 1 — Swiss Minimal (极简瑞士现代白)
+ * Swiss Minimal startup splash view integrated into [WorkspaceScreen].
  *
- * Pure #FFFFFF canvas with architectural crosshair guides, precision stroke-drawn `π` emblem,
- * restrained letter-spacing reveal, razor-thin accent progress sweep, and quiet phase captions.
+ * Adapted directly from Demo 1 (Swiss Minimal): clean theme-aware canvas (pure #FFFFFF on Light),
+ * architectural crosshair guides with corner calibration ticks, precision stroke-drawn `π` emblem
+ * with breathing accent anchor square, restrained letter-spacing reveal, razor-thin 2dp progress
+ * bar with shimmer sweep driven by real engine/auth/web readiness, and quiet recovery actions
+ * surfaced only when the engine is stopped or authentication fails.
  */
-package com.piwebmobile.splashdemo.demos
+package com.piwebmobile.ui.workspace
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
@@ -24,6 +27,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,16 +36,16 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
@@ -50,33 +54,79 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.piwebmobile.browser.WebAuthState
+import com.piwebmobile.engine.EnginePhase
+import com.piwebmobile.i18n.LocalAppStrings
+import com.piwebmobile.i18n.fmt
+import com.piwebmobile.ui.theme.PiWebPalette
+import com.piwebmobile.ui.theme.PiWebSharpShape
+import com.piwebmobile.ui.theme.piWebSecondaryButtonColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-fun Demo1SwissMinimal() {
-    val bg = Color(0xFFFFFFFF)
-    val ink = Color(0xFF1A1A1A)
-    val muted = Color(0xFF6B7280)
-    val hairline = Color(0xFFEAECEF)
-    val accent = Color(0xFF245BCE)
+fun WorkspaceSplashView(
+    enginePhase: EnginePhase,
+    engineDetail: String,
+    authState: WebAuthState,
+    webLoadProgress: Int,
+    onStartEngine: () -> Unit,
+    onRestartEngine: () -> Unit,
+    onRetryAuth: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val s = LocalAppStrings.current
+    val bg = PiWebPalette.Bg
+    val ink = PiWebPalette.Text
+    val muted = PiWebPalette.TextMuted
+    val hairline = PiWebPalette.BorderSubtle
+    val accent = PiWebPalette.Accent
+    val danger = PiWebPalette.Danger
+    val glintColor = if (PiWebPalette.current.isDark) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.65f)
+
+    val isErrorState = enginePhase == EnginePhase.ERROR ||
+        enginePhase == EnginePhase.STOPPED ||
+        authState is WebAuthState.Failed
+
+    val isReady = enginePhase == EnginePhase.RUNNING && authState is WebAuthState.Authenticated
+
+    val targetProgress = remember(enginePhase, engineDetail, authState, webLoadProgress) {
+        when {
+            enginePhase == EnginePhase.STOPPED -> 0f
+            enginePhase == EnginePhase.ERROR -> 0.18f
+            enginePhase == EnginePhase.STARTING || enginePhase == EnginePhase.RECOVERING -> {
+                val secsMatch = Regex("""\((\d+)s\)""").find(engineDetail)
+                val secs = secsMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+                when {
+                    secs != null -> (0.45f + (secs.coerceIn(0, 12) / 12f) * 0.30f)
+                    engineDetail.contains("Waiting", ignoreCase = true) -> 0.42f
+                    else -> 0.24f
+                }
+            }
+            authState is WebAuthState.Failed -> 0.78f
+            authState !is WebAuthState.Authenticated -> 0.84f
+            else -> (0.88f + (webLoadProgress.coerceIn(0, 100) / 100f) * 0.12f).coerceIn(0.88f, 1f)
+        }
+    }
+
+    val stageLabel = when {
+        enginePhase == EnginePhase.STOPPED -> s.notifStopped
+        enginePhase == EnginePhase.ERROR -> engineDetail.ifBlank { s.notifError }
+        enginePhase == EnginePhase.RECOVERING -> s.notifRecovering
+        enginePhase == EnginePhase.STARTING -> fmt(s.engineWakingUpFmt, "detail" to engineDetail)
+        authState is WebAuthState.Failed -> fmt(s.authFailedFmt, "message" to authState.message)
+        authState is WebAuthState.Authenticating || authState is WebAuthState.Idle -> s.silentAuthenticating
+        else -> s.connectingLocalPiWeb
+    }
 
     val guideReveal = remember { Animatable(0f) }
     val strokeProgress = remember { Animatable(0f) }
     val wordmarkAlpha = remember { Animatable(0f) }
-    val bootProgress = remember { Animatable(0f) }
-    var stageIndex by remember { mutableIntStateOf(0) }
-
-    val stages = remember {
-        listOf(
-            "INITIALIZING PROOT",
-            "STARTING NODE 22",
-            "MOUNTING WORKSPACE",
-            "READY",
-        )
-    }
+    val bootProgress = remember { Animatable(0.08f) }
 
     LaunchedEffect(Unit) {
         launch {
@@ -85,29 +135,27 @@ fun Demo1SwissMinimal() {
             guideReveal.animateTo(0.28f, tween(900, easing = FastOutSlowInEasing))
         }
         launch {
-            delay(180)
+            delay(140)
             strokeProgress.animateTo(
                 1f,
-                tween(1100, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
+                tween(1050, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
             )
         }
         launch {
-            delay(680)
-            wordmarkAlpha.animateTo(1f, tween(650, easing = FastOutSlowInEasing))
-        }
-        launch {
-            delay(350)
-            bootProgress.animateTo(0.32f, tween(850, easing = FastOutSlowInEasing))
-            stageIndex = 1
-            bootProgress.animateTo(0.68f, tween(1100, easing = FastOutSlowInEasing))
-            stageIndex = 2
-            bootProgress.animateTo(0.92f, tween(950, easing = FastOutSlowInEasing))
-            stageIndex = 3
-            bootProgress.animateTo(1f, tween(450, easing = FastOutSlowInEasing))
+            delay(620)
+            wordmarkAlpha.animateTo(1f, tween(620, easing = FastOutSlowInEasing))
         }
     }
 
-    val infinite = rememberInfiniteTransition(label = "swissBreath")
+    LaunchedEffect(targetProgress) {
+        val next = if (targetProgress == 0f) 0f else maxOf(targetProgress, bootProgress.value.coerceAtMost(targetProgress))
+        bootProgress.animateTo(
+            targetValue = next,
+            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+        )
+    }
+
+    val infinite = rememberInfiniteTransition(label = "swissSplashBreath")
     val idlePulse by infinite.animateFloat(
         initialValue = 0.45f,
         targetValue = 1f,
@@ -128,11 +176,11 @@ fun Demo1SwissMinimal() {
     )
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .background(bg),
     ) {
-        // Ultra-minimal architectural crosshair guide lines
+        // Ultra-minimal architectural crosshair guide lines & calibration ticks
         Canvas(modifier = Modifier.fillMaxSize()) {
             val a = guideReveal.value
             if (a > 0.01f) {
@@ -152,7 +200,6 @@ fun Demo1SwissMinimal() {
                     end = Offset(cx, cy + halfLen),
                     strokeWidth = 1.dp.toPx(),
                 )
-                // Small corner calibration ticks around emblem frame
                 val boxHalf = 54.dp.toPx()
                 val tick = 7.dp.toPx() * a
                 val corners = listOf(
@@ -178,7 +225,7 @@ fun Demo1SwissMinimal() {
             }
         }
 
-        // Center mark + typographic lockup
+        // Center π emblem + typographic lockup
         Column(
             modifier = Modifier
                 .align(Alignment.Center)
@@ -197,7 +244,7 @@ fun Demo1SwissMinimal() {
                     join = StrokeJoin.Miter,
                 )
 
-                // Top bar of π (0.0 -> 0.40)
+                // Top bar of π (0.00 -> 0.40)
                 val barT = (p / 0.40f).coerceIn(0f, 1f)
                 if (barT > 0f) {
                     val startX = w * 0.14f
@@ -242,15 +289,14 @@ fun Demo1SwissMinimal() {
                     drawPath(dst, color = ink, style = strokeStyle)
                 }
 
-                // Single blue accent square pixel dot at top-right once mark settles
+                // Single accent square anchor dot at top-right once mark settles
                 if (p > 0.85f) {
-                    val dotAlpha = ((p - 0.85f) / 0.15f).coerceIn(0f, 1f) *
-                        if (stageIndex == 3) idlePulse else 1f
+                    val dotAlpha = ((p - 0.85f) / 0.15f).coerceIn(0f, 1f) * idlePulse
                     val dotSize = 5.dp.toPx()
                     drawRect(
-                        color = accent.copy(alpha = dotAlpha),
+                        color = (if (isErrorState) danger else accent).copy(alpha = dotAlpha),
                         topLeft = Offset(w * 0.86f - dotSize * 0.5f, h * 0.10f),
-                        size = androidx.compose.ui.geometry.Size(dotSize, dotSize),
+                        size = Size(dotSize, dotSize),
                     )
                 }
             }
@@ -276,7 +322,7 @@ fun Demo1SwissMinimal() {
             )
         }
 
-        // Bottom minimal progress bar & stage label
+        // Bottom minimal progress bar, stage caption, and error-only recovery actions
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -286,16 +332,23 @@ fun Demo1SwissMinimal() {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             AnimatedContent(
-                targetState = stages[stageIndex],
+                targetState = stageLabel,
                 transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
-                label = "swissStage",
+                label = "swissBootStage",
             ) { label ->
                 Text(
                     text = label,
-                    color = if (stageIndex == 3) accent else muted,
+                    color = when {
+                        isErrorState -> danger
+                        isReady -> accent
+                        else -> muted
+                    },
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
-                    letterSpacing = 1.8.sp,
+                    letterSpacing = 1.2.sp,
+                    maxLines = 2,
+                    textAlign = TextAlign.Center,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -310,15 +363,15 @@ fun Demo1SwissMinimal() {
                 drawRect(color = hairline, size = size)
                 val fillW = size.width * bootProgress.value
                 drawRect(
-                    color = accent,
-                    size = androidx.compose.ui.geometry.Size(fillW, trackH),
+                    color = if (isErrorState) danger else accent,
+                    size = Size(fillW, trackH),
                 )
-                if (bootProgress.value < 0.99f && fillW > 8f) {
+                if (!isErrorState && bootProgress.value < 0.99f && fillW > 8f) {
                     val glintX = (size.width * shimmerSweep).coerceIn(0f, fillW)
                     drawRect(
-                        color = Color.White.copy(alpha = 0.65f),
+                        color = glintColor,
                         topLeft = Offset((glintX - 10.dp.toPx()).coerceAtLeast(0f), 0f),
-                        size = androidx.compose.ui.geometry.Size(
+                        size = Size(
                             16.dp.toPx().coerceAtMost(fillW),
                             trackH,
                         ),
@@ -326,15 +379,37 @@ fun Demo1SwissMinimal() {
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
-
-            Text(
-                text = if (stageIndex == 3) "TAP TO REPLAY" else "",
-                color = muted.copy(alpha = 0.45f),
-                fontSize = 9.sp,
-                fontFamily = FontFamily.Monospace,
-                letterSpacing = 1.6.sp,
-            )
+            if (isErrorState) {
+                Spacer(modifier = Modifier.height(18.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (enginePhase == EnginePhase.STOPPED || enginePhase == EnginePhase.ERROR) {
+                        Button(
+                            shape = PiWebSharpShape,
+                            onClick = onStartEngine,
+                        ) {
+                            Text(s.start)
+                        }
+                    }
+                    Button(
+                        shape = PiWebSharpShape,
+                        colors = piWebSecondaryButtonColors(),
+                        onClick = onRestartEngine,
+                    ) {
+                        Text(s.restartEngine)
+                    }
+                    if (authState is WebAuthState.Failed && enginePhase == EnginePhase.RUNNING) {
+                        Button(
+                            shape = PiWebSharpShape,
+                            onClick = onRetryAuth,
+                        ) {
+                            Text(s.retryAuth)
+                        }
+                    }
+                }
+            }
         }
     }
 }

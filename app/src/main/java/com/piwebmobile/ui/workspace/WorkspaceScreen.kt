@@ -10,6 +10,9 @@ import android.content.res.Configuration
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -24,9 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -73,6 +74,7 @@ import com.piwebmobile.ui.theme.AppThemePreference
 import com.piwebmobile.ui.theme.PiWebPalette
 import com.piwebmobile.ui.theme.PiWebSharpShape
 import com.piwebmobile.ui.theme.piWebSecondaryButtonColors
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 enum class WorkspaceSection {
@@ -99,7 +101,6 @@ fun WorkspaceScreen(
     val activeSession by container.webTabManager.activeSession.collectAsState()
     val terminalSnapshot by container.terminalSessionManager.snapshot.collectAsState()
     val rootAudit by container.keepAliveHelper.rootAudit.collectAsState()
-    val recentLogs by container.logStore.recentLines.collectAsState()
     val appSettings by container.preferencesStore.settingsFlow.collectAsState(initial = null)
     var persistedPortraitRatio by remember { mutableStateOf<Float?>(null) }
 
@@ -234,6 +235,30 @@ fun WorkspaceScreen(
     }
 
     val isReadyForWeb = engineStatus.phase == EnginePhase.RUNNING && authState is WebAuthState.Authenticated
+    val activeUi = tabSnapshot.activeTab
+    var initialWebBootComplete by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(engineStatus.phase) {
+        if (engineStatus.phase == EnginePhase.STARTING || engineStatus.phase == EnginePhase.STOPPED) {
+            initialWebBootComplete = false
+        }
+    }
+
+    LaunchedEffect(isReadyForWeb, activeUi?.isLoading, activeUi?.progress) {
+        if (isReadyForWeb && activeUi != null && !activeUi.isLoading && activeUi.progress >= 100) {
+            initialWebBootComplete = true
+        }
+    }
+
+    // Hard safety cap so splash always fades out smoothly once engine & auth are ready
+    LaunchedEffect(isReadyForWeb) {
+        if (isReadyForWeb && !initialWebBootComplete) {
+            delay(2_600L)
+            initialWebBootComplete = true
+        }
+    }
+
+    val showStartupSplash = !isReadyForWeb || !initialWebBootComplete
 
     val webPaneContent: @Composable (Modifier) -> Unit = { paneModifier ->
         Column(
@@ -275,98 +300,43 @@ fun WorkspaceScreen(
                 }
             }
 
-            if (isReadyForWeb) {
-                val activeUi = tabSnapshot.activeTab
-                PiGeckoTabView(
-                    session = activeSession,
-                    isLoading = activeUi?.isLoading == true,
-                    progress = activeUi?.progress ?: 0,
-                    promptController = container.webTabManager.promptController,
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
-                EngineWakeupBanner(
-                    visible = true,
-                    enginePhase = engineStatus.phase,
-                    engineDetail = engineStatus.detail,
-                    authState = authState,
-                    onRetryAuth = {
-                        scope.launch {
-                            val r = container.geckoRuntimeHolder.ensureAuthenticated(forceRefresh = true)
-                            if (r.isSuccess) {
-                                container.webTabManager.initializeAndLoadAfterAuth()
-                            }
-                        }
-                    },
-                    onStartEngine = { EngineService.start(context) },
-                )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                if (isReadyForWeb) {
+                    PiGeckoTabView(
+                        session = activeSession,
+                        isLoading = activeUi?.isLoading == true,
+                        progress = activeUi?.progress ?: 0,
+                        promptController = container.webTabManager.promptController,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
 
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(20.dp),
-                    contentAlignment = Alignment.Center,
+                AnimatedVisibility(
+                    visible = showStartupSplash,
+                    enter = fadeIn(tween(150)),
+                    exit = fadeOut(tween(280)),
+                    modifier = Modifier.fillMaxSize(),
                 ) {
-                    SelectionContainer {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text(
-                                text = s.preparingWorkspaceTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = PiWebPalette.Text,
-                            )
-                            Text(
-                                text = fmt(
-                                    s.preparingWorkspaceDetailFmt,
-                                    "phase" to engineStatus.phase,
-                                    "detail" to engineStatus.detail,
-                                    "auth" to authState,
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = PiWebPalette.TextMuted,
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    shape = PiWebSharpShape,
-                                    colors = piWebSecondaryButtonColors(),
-                                    onClick = { EngineService.restart(context) },
-                                ) {
-                                    Text(s.restartEngine)
-                                }
-                                Button(
-                                    shape = PiWebSharpShape,
-                                    enabled = engineStatus.phase == EnginePhase.RUNNING,
-                                    onClick = {
-                                        scope.launch {
-                                            val r = container.geckoRuntimeHolder.ensureAuthenticated(forceRefresh = true)
-                                            if (r.isSuccess) {
-                                                container.webTabManager.initializeAndLoadAfterAuth()
-                                            }
-                                        }
-                                    },
-                                ) {
-                                    Text(s.retryAuth)
+                    WorkspaceSplashView(
+                        enginePhase = engineStatus.phase,
+                        engineDetail = engineStatus.detail,
+                        authState = authState,
+                        webLoadProgress = activeUi?.progress ?: 0,
+                        onStartEngine = { EngineService.start(context) },
+                        onRestartEngine = { EngineService.restart(context) },
+                        onRetryAuth = {
+                            scope.launch {
+                                val r = container.geckoRuntimeHolder.ensureAuthenticated(forceRefresh = true)
+                                if (r.isSuccess) {
+                                    container.webTabManager.initializeAndLoadAfterAuth()
                                 }
                             }
-                            if (recentLogs.isNotEmpty()) {
-                                Surface(
-                                    color = PiWebPalette.BgPanel,
-                                    shape = PiWebSharpShape,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(
-                                        text = recentLogs.takeLast(10).joinToString("\n"),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = PiWebPalette.TextMuted,
-                                        modifier = Modifier.padding(10.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
+                        },
+                    )
                 }
             }
         }
@@ -533,79 +503,6 @@ fun WorkspaceScreen(
                 Toast.makeText(context, AppI18n.strings().restartingEngineToast, Toast.LENGTH_SHORT).show()
             },
             )
-        }
-    }
-}
-
-@Composable
-private fun EngineWakeupBanner(
-    visible: Boolean,
-    enginePhase: EnginePhase,
-    engineDetail: String,
-    authState: WebAuthState,
-    onRetryAuth: () -> Unit,
-    onStartEngine: () -> Unit,
-) {
-    val s = LocalAppStrings.current
-    AnimatedVisibility(visible = visible) {
-        Surface(
-            color = PiWebPalette.BgPanel,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    val statusText = when {
-                        enginePhase != EnginePhase.RUNNING ->
-                            fmt(s.engineWakingUpFmt, "detail" to engineDetail)
-
-                        authState is WebAuthState.Authenticating ->
-                            s.silentAuthenticating
-
-                        authState is WebAuthState.Failed ->
-                            fmt(s.authFailedFmt, "message" to authState.message)
-
-                        else -> s.connectingLocalPiWeb
-                    }
-                    SelectionContainer(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = PiWebPalette.Text,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (authState is WebAuthState.Failed) {
-                        Button(
-                            shape = PiWebSharpShape,
-                            colors = piWebSecondaryButtonColors(),
-                            onClick = onRetryAuth,
-                        ) {
-                            Text(s.retry)
-                        }
-                    } else if (enginePhase == EnginePhase.STOPPED || enginePhase == EnginePhase.ERROR) {
-                        Button(shape = PiWebSharpShape, onClick = onStartEngine) {
-                            Text(s.start)
-                        }
-                    }
-                }
-                if (enginePhase == EnginePhase.STARTING ||
-                    enginePhase == EnginePhase.RECOVERING ||
-                    authState is WebAuthState.Authenticating
-                ) {
-                    LinearProgressIndicator(
-                        color = PiWebPalette.Accent,
-                        trackColor = PiWebPalette.Border,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
         }
     }
 }

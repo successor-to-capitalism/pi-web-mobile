@@ -94,6 +94,14 @@ fun BootWizardScreen(
         installState is RootfsInstallState.Verifying ||
         installState is RootfsInstallState.Extracting
 
+    // Pre-warm GeckoRuntime on Main thread as soon as extraction/engine boot starts
+    // so entering the workspace has zero Gecko startup latency.
+    androidx.compose.runtime.LaunchedEffect(isInstalled, installState) {
+        if (isInstalled || installState is RootfsInstallState.Extracting || installState is RootfsInstallState.Ready) {
+            container.geckoRuntimeHolder.getOrCreateRuntime()
+        }
+    }
+
     fun copyText(label: String, text: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText(label, text))

@@ -19,7 +19,7 @@ on:
         required: false
         default: "22.24.0"
       pi_web_version:
-        description: "@agegr/pi-web npm version or tag (e.g. latest or 0.26.1)"
+        description: "@agegr/pi-web npm version or tag (e.g. latest or 0.27.0)"
         required: false
         default: "latest"
       release_tag:
@@ -54,6 +54,14 @@ jobs:
           echo "pi_web_version=${PI_WEB_VER}" >> "$GITHUB_OUTPUT"
           echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
 
+      - name: Ensure zstd compressor is installed
+        shell: bash
+        run: |
+          if ! command -v zstd >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd
+          fi
+          zstd --version
+
       - name: Build Debian Bookworm ARM64 Rootfs image
         run: |
           docker build \
@@ -63,7 +71,7 @@ jobs:
             -t pi-web-mobile-rootfs:build \
             ./rootfs
 
-      - name: Export and compress rootfs-arm64.tar.xz
+      - name: Export and compress rootfs-arm64.tar.zst
         id: export
         shell: bash
         run: |
@@ -76,13 +84,14 @@ jobs:
           CID="$(docker create --platform linux/arm64 pi-web-mobile-rootfs:build /bin/true)"
           trap 'docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
 
-          docker export "$CID" | xz -T0 -6 -c > dist/rootfs-arm64.tar.xz
-          (cd dist && sha256sum rootfs-arm64.tar.xz > SHA256SUMS)
+          # Zstd level 15: ~10x faster decompression on mobile ARM64 than xz with near-xz size
+          docker export "$CID" | zstd -T0 -15 -q -c > dist/rootfs-arm64.tar.zst
+          (cd dist && sha256sum rootfs-arm64.tar.zst > SHA256SUMS)
 
           SHA256="$(awk '{print $1}' dist/SHA256SUMS)"
-          SIZE_BYTES="$(stat -c%s dist/rootfs-arm64.tar.xz)"
+          SIZE_BYTES="$(stat -c%s dist/rootfs-arm64.tar.zst)"
           TAG="${{ steps.params.outputs.release_tag }}"
-          DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/rootfs-arm64.tar.xz"
+          DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/rootfs-arm64.tar.zst"
 
           jq -n \
             --arg rootfsVersion "$TAG" \
@@ -103,6 +112,7 @@ jobs:
               builtAt: $builtAt
             }' > dist/manifest.json
 
+          ls -lh dist/
           cat dist/manifest.json
 
       - name: Upload Rootfs build artifacts
@@ -111,12 +121,21 @@ jobs:
         with:
           name: rootfs-arm64-${{ steps.params.outputs.release_tag }}
           path: |
-            dist/rootfs-arm64.tar.xz
+            dist/rootfs-arm64.tar.zst
             dist/manifest.json
             dist/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+      - name: Verify uploaded Rootfs artifact ID
+        shell: bash
+        run: |
+          echo "Uploaded rootfs artifact-id=${{ steps.upload_rootfs.outputs.artifact-id }}"
+          if [[ -z "${{ steps.upload_rootfs.outputs.artifact-id }}" ]]; then
+            echo "ERROR: actions/upload-artifact did not return an artifact-id!" >&2
+            exit 1
+          fi
 
       - name: Publish GitHub Release
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/rootfs-v')
@@ -125,9 +144,9 @@ jobs:
         run: |
           TAG="${{ steps.params.outputs.release_tag }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/rootfs-arm64.tar.xz dist/manifest.json dist/SHA256SUMS --clobber
+            gh release upload "$TAG" dist/rootfs-arm64.tar.zst dist/manifest.json dist/SHA256SUMS --clobber
           else
-            gh release create "$TAG" dist/rootfs-arm64.tar.xz dist/manifest.json dist/SHA256SUMS \
+            gh release create "$TAG" dist/rootfs-arm64.tar.zst dist/manifest.json dist/SHA256SUMS \
               --title "Pi-Web Mobile Rootfs ${TAG}" \
-              --notes "Prebuilt Debian Bookworm ARM64 rootfs with Node.js and @agegr/pi-web. See manifest.json for SHA-256 and version details."
+              --notes "Prebuilt Debian Bookworm ARM64 rootfs (Zstd compressed) with Node.js and @agegr/pi-web. See manifest.json for SHA-256 and version details."
           fi

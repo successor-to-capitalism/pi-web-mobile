@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Container entrypoint executed inside PRoot by EngineService (`PdnProotRuntime`).
-# Configures loopback host/port, full-performance idle policy (`PI_WEB_IDLE_TIMEOUT_MS=0`),
-# and launches `@agegr/pi-web` with `PI_WEB_PASSWORD` inherited from process env.
+# Enables Node 22 V8 compile cache, launches `@agegr/pi-web`'s `bin/next-server.js` directly
+# (skipping the redundant outer CLI Node process), and falls back to `pi-web` if absent.
 set -euo pipefail
 
 export HOME="/root"
@@ -12,6 +12,15 @@ export PI_WEB_HOSTNAME="127.0.0.1"
 export PORT="30141"
 # Full-performance policy: never auto-reclaim idle sessions or cap workers/heap
 export PI_WEB_IDLE_TIMEOUT_MS=0
+# Node 22 persistent V8 bytecode compile cache (dramatically accelerates subsequent boots)
+export NODE_COMPILE_CACHE="/var/cache/node-compile-cache"
+mkdir -p "$NODE_COMPILE_CACHE" 2>/dev/null || true
+
 # PI_WEB_PASSWORD and optional HTTP_PROXY / HTTPS_PROXY / NO_PROXY are injected via process env
+PKG_DIR="/usr/local/lib/node_modules/@agegr/pi-web"
+if [ -f "$PKG_DIR/bin/next-server.js" ] && [ -d "$PKG_DIR/.next" ]; then
+  cd "$PKG_DIR"
+  exec /usr/local/bin/node "$PKG_DIR/bin/next-server.js" start -H 127.0.0.1 -p 30141
+fi
 
 exec pi-web --no-open -H 127.0.0.1 -p 30141

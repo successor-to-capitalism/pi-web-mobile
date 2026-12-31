@@ -246,23 +246,29 @@ class WebTabManager(
                                 loadImmediately = true,
                             )
                         } else {
+                            val targetId = savedActiveId?.takeIf { id -> restoredRecords.any { it.id == id } }
+                                ?: restoredRecords.first().id
+
+                            // Active-tab-first restoration: open and load ONLY the active tab immediately so
+                            // background tabs do not contend with the single PRoot Node.js server during cold start.
+                            // Background tabs remain lazy-hibernated with their saved viewState intact and wake
+                            // up seamlessly the moment the user selects them.
                             restoredRecords.forEach { rec ->
+                                val isTarget = rec.id == targetId
                                 createTabInternal(
                                     id = rec.id,
                                     url = rec.url,
                                     title = rec.title,
                                     customName = rec.customName?.let { trimTabLabel(it) }?.ifEmpty { null },
                                     lastUserSentence = trimTabLabel(rec.lastUserSentence),
-                                    select = false,
-                                    loadImmediately = true,
+                                    select = isTarget,
+                                    loadImmediately = isTarget,
+                                    startHibernated = !isTarget,
                                 ).also {
                                     it.currentViewState = rec.viewState
                                     it.pendingRestoreState = rec.viewState
                                 }
                             }
-                            val targetId = savedActiveId?.takeIf { id -> tabs.any { it.id == id } }
-                                ?: tabs.first().id
-                            selectTab(targetId)
                         }
                         loadedAfterAuth = true
                         emitSnapshotAndPersist()
@@ -271,8 +277,10 @@ class WebTabManager(
             }
         } else if (!loadedAfterAuth) {
             loadedAfterAuth = true
-            tabs.forEach { tab ->
-                ensureSessionOpen(tab, loadUrl = true)
+            val active = tabs.firstOrNull { it.id == activeTabId } ?: tabs.firstOrNull()
+            if (active != null) {
+                active.isHibernated = false
+                ensureSessionOpen(active, loadUrl = true)
             }
             updateActiveSessionFlow()
             emitSnapshotAndPersist()
@@ -507,6 +515,7 @@ class WebTabManager(
         select: Boolean,
         loadImmediately: Boolean,
         existingSession: GeckoSession? = null,
+        startHibernated: Boolean = false,
     ): ManagedTab {
         val tab = ManagedTab(
             id = id,
@@ -515,6 +524,7 @@ class WebTabManager(
             customName = customName,
             lastUserSentence = lastUserSentence,
             session = existingSession,
+            isHibernated = startHibernated,
         )
         tabs.add(tab)
         if (select || activeTabId == null) {
@@ -527,7 +537,7 @@ class WebTabManager(
                 existingSession.open(runtimeHolder.getOrCreateRuntime())
             }
             existingSession.setActive(true)
-        } else {
+        } else if (!startHibernated) {
             ensureSessionOpen(tab, loadUrl = loadImmediately)
         }
         if (activeTabId == tab.id) {

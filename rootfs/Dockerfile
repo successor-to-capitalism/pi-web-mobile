@@ -3,6 +3,7 @@
 # - Official deb.debian.org base CLI tools (git, python3, ripgrep, fd, jq, openssh, etc.)
 # - Prebuilt official Node.js 22.x linux-arm64 binary + global `@agegr/pi-web`
 # - Container boot entrypoint `/usr/local/bin/pi-mobile-boot.sh`
+# - Trims non-runtime docs/man/locales/tests/source-maps to cut file count & speed up extraction
 FROM --platform=linux/arm64 debian:bookworm-slim
 
 ARG NODE_VERSION=22.24.0
@@ -11,6 +12,7 @@ ARG PI_WEB_VERSION=latest
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \
+    NODE_COMPILE_CACHE=/var/cache/node-compile-cache \
     PATH="/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 # 1. Base Debian Bookworm packages from official deb.debian.org international mirror
@@ -29,7 +31,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       unzip \
       xz-utils \
     && ln -sf /usr/bin/fdfind /usr/local/bin/fd \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 
 # 2. Official prebuilt Node.js ARM64 tarball (zero local compilation)
 RUN set -eux; \
@@ -49,10 +51,34 @@ RUN set -eux; \
     npm cache clean --force; \
     rm -rf /root/.npm /tmp/*
 
-# 4. Install boot script & prepare mount points
+# 4. Install boot script, prepare mount points & compile cache dir
 COPY pi-mobile-boot.sh /usr/local/bin/pi-mobile-boot.sh
 RUN chmod 0755 /usr/local/bin/pi-mobile-boot.sh \
-    && mkdir -p /workspace /root/.pi/agent
+    && mkdir -p /workspace /root/.pi/agent /var/cache/node-compile-cache
 
-# 5. Smoke test inside native ARM64 build environment
+# 5. Trim non-runtime docs, man pages, locales, python tests, and source maps
+#    (keeps /usr/local/include/node/node_version.h so host app reads Node version from disk)
+RUN set -eux; \
+    rm -rf \
+      /usr/share/doc/* \
+      /usr/share/man/* \
+      /usr/share/info/* \
+      /usr/share/lintian/* \
+      /usr/share/linda/* \
+      /usr/local/share/doc \
+      /usr/local/share/man \
+      /usr/local/lib/node_modules/npm/docs \
+      /usr/local/lib/node_modules/npm/man \
+      /usr/lib/python3.*/test \
+      /usr/lib/python3.*/unittest \
+      /usr/lib/python3.*/idlelib \
+      /usr/lib/python3.*/tkinter \
+      /usr/lib/python3.*/turtledemo \
+      /usr/lib/python3.*/ensurepip; \
+    find /usr/share/locale -mindepth 1 -maxdepth 1 ! -name 'locale.alias' -exec rm -rf {} + 2>/dev/null || true; \
+    find /usr/lib/python3* -type d -name '__pycache__' -exec rm -rf {} + 2>/dev/null || true; \
+    find /usr/local/lib/node_modules/@agegr/pi-web/node_modules -type f \( -name '*.map' -o -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' \) -delete 2>/dev/null || true; \
+    rm -rf /tmp/* /var/tmp/*
+
+# 6. Smoke test & warm initial V8 compile cache inside native ARM64 build environment
 RUN node -v && pi-web version

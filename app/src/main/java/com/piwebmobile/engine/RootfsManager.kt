@@ -1,17 +1,19 @@
 /**
  * Rootfs installation, verification, and atomic upgrade manager.
  *
- * Key responsibilities:
- * - Fetches `manifest.json`, resumes downloads via HTTP `Range`, and verifies SHA-256.
- * - Supports local SAF `.tar.xz`/`.tar.gz`/`.tar` archives.
- * - Falls back to `org.tukaani.xz.XZInputStream` -> plain tar if native libarchive hits `archive_corrupt`.
- * - Upgrades atomically via `debian-pi-next` staging + smoke test + `debian-pi-rollback`.
+ * Performance optimizations:
+ * - Online downloads delegate SHA-256 verification directly to native C `pdn` (single pass, no redundant Java hash).
+ * - Local SAF imports stream `.tar.zst`/`.tar.xz`/`.tar.gz`/`.tar` directly into `pdn install custom --archive -`
+ *   (zero intermediate full-file disk copy, saving half the I/O and temp space).
+ * - Falls back to streaming `org.tukaani.xz.XZInputStream` -> `pdn --archive -` if native libarchive hits `archive_corrupt`.
+ * - Upgrades atomically via `debian-pi-next` staging + disk integrity check + `debian-pi-rollback`.
  */
 package com.piwebmobile.engine
 
 import android.content.Context
 import android.net.Uri
 import android.os.StatFs
+import android.provider.OpenableColumns
 import com.piwebmobile.data.InstalledRootfsMeta
 import com.piwebmobile.data.PreferencesStore
 import com.piwebmobile.i18n.AppI18n
@@ -20,10 +22,13 @@ import id.or.oo.pr.engine.PdnEvent
 import id.or.oo.pr.engine.PdnListener
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -74,14 +79,14 @@ private enum class DetectedArchiveKind {
     UNKNOWN,
 }
 
-/**
- * Handles Rootfs lifecycle:
- * - Fetch GitHub Releases manifest.json
- * - Resumable HTTP Range download of rootfs-arm64.tar.xz
- * - Local SAF .tar.xz / .tar.gz / .tar import
- * - SHA-256 verification & magic-byte validation
- * - Atomic install / atomic upgrade with rollback while preserving workspace & pi-agent
- */
+private data class StreamInstallOutcome(
+    val exitCode: Int,
+    val sha256Hex: String,
+    val stderrText: String,
+) {
+    val isSuccess: Boolean get() = exitCode == 0
+}
+
 class RootfsManager(
     context: Context,
     private val runtime: PdnProotRuntime,
@@ -138,7 +143,7 @@ class RootfsManager(
 
     /**
      * Full online installation or atomic update from manifest.json.
-     * Caller should stop EngineService before calling when updating an existing rootfs.
+     * Delegates SHA-256 verification directly to native C `pdn` (single pass).
      */
     suspend fun installOrUpdateFromManifest(
         manifestUrl: String,
@@ -149,22 +154,24 @@ class RootfsManager(
             preferencesStore.setManifestUrl(manifestUrl)
 
             val archiveFile = downloadWithResume(manifest)
-            verifySha256(archiveFile, manifest.sha256)
-
             val prepared = prepareSupportedArchive(archiveFile, manifest.sha256.lowercase())
-            val meta = installVerifiedArchive(
-                archiveFile = prepared.file,
-                expectedSha256 = prepared.sha256,
-                rootfsVersion = manifest.rootfsVersion,
-                manifestNodeVersion = manifest.nodeVersion,
-                manifestPiWebVersion = manifest.piWebVersion,
-                onBeforeSwapStopEngine = onBeforeSwapStopEngine,
-            )
+            val meta = try {
+                installVerifiedArchiveFile(
+                    archiveFile = prepared.file,
+                    expectedSha256 = prepared.sha256,
+                    rootfsVersion = manifest.rootfsVersion,
+                    manifestNodeVersion = manifest.nodeVersion,
+                    manifestPiWebVersion = manifest.piWebVersion,
+                    onBeforeSwapStopEngine = onBeforeSwapStopEngine,
+                )
+            } catch (e: Exception) {
+                if (e.message?.contains("archive_checksum_mismatch", ignoreCase = true) == true) {
+                    runCatching { archiveFile.delete() }
+                }
+                throw e
+            }
 
             runCatching { archiveFile.delete() }
-            if (prepared.file != archiveFile) {
-                runCatching { prepared.file.delete() }
-            }
             _state.value = RootfsInstallState.Ready(meta)
             meta
         } catch (e: Exception) {
@@ -177,49 +184,88 @@ class RootfsManager(
 
     /**
      * Offline installation or atomic update from a user-selected SAF URI
-     * (.tar.xz / .tar.gz / .tar).
+     * (.tar.zst / .tar.xz / .tar.gz / .tar).
+     *
+     * Streams bytes straight from SAF into `pdn install custom --archive -`, eliminating
+     * the redundant full-file copy to `cacheDir` and cutting flash I/O in half.
      */
     suspend fun installOrUpdateFromSafUri(
         uri: Uri,
         expectedSha256: String? = null,
         onBeforeSwapStopEngine: suspend () -> Unit = {},
     ): InstalledRootfsMeta = withContext(Dispatchers.IO) {
-        var rawStaged: File? = null
         try {
-            if (!downloadCacheDir.isDirectory) downloadCacheDir.mkdirs()
-            val stagedArchive = File(downloadCacheDir, "local-import.bin")
-            rawStaged = stagedArchive
-            _state.value = RootfsInstallState.Downloading(0L, -1L, resumed = false)
-            logStore.appendHostLog("Copying local rootfs archive from SAF URI...")
+            runtime.ensureHostDirectories()
+            val totalSize = queryUriSizeBytes(uri)
 
-            var copied = 0L
-            val digest = MessageDigest.getInstance("SHA-256")
-            appContext.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(stagedArchive).use { output ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val read = input.read(buf)
-                        if (read <= 0) break
-                        output.write(buf, 0, read)
-                        digest.update(buf, 0, read)
-                        copied += read
-                        _state.value = RootfsInstallState.Downloading(copied, -1L, resumed = false)
-                    }
-                }
+            // Peek first 512 bytes to validate archive magic before spawning pdn
+            val head = ByteArray(512)
+            val headLen = appContext.contentResolver.openInputStream(uri)?.use { input ->
+                readUpTo(input, head)
             } ?: throw IOException("Unable to open selected archive URI")
 
-            val rawSha256 = digest.digest().joinToString("") { "%02x".format(it) }
-            if (!expectedSha256.isNullOrBlank() && !expectedSha256.equals(rawSha256, ignoreCase = true)) {
-                throw IOException("SHA-256 mismatch: expected $expectedSha256, got $rawSha256")
+            val kind = detectArchiveKindFromHeader(head, headLen)
+            logStore.appendHostLog("Detected local SAF archive format: $kind (size=$totalSize bytes)")
+            if (kind == DetectedArchiveKind.UNKNOWN) {
+                val preview = formatHeaderDiagnostic(head, headLen)
+                throw IOException(
+                    fmt(
+                        AppI18n.strings().rootfsUnsupportedFormatFmt,
+                        "size" to (if (totalSize >= 0) totalSize else headLen.toLong()),
+                        "preview" to preview,
+                    )
+                )
             }
 
-            val prepared = prepareSupportedArchive(stagedArchive, rawSha256)
+            val existingRootfs = runtime.defaultRootfsDir.isDirectory
+            val stagingAlias = if (existingRootfs) STAGING_INSTANCE_NAME else PdnProotRuntime.ROOTFS_INSTANCE_NAME
+            cleanupInstanceIfExists(STAGING_INSTANCE_NAME)
+            cleanupInstanceIfExists(ROLLBACK_INSTANCE_NAME)
 
-            val meta = installVerifiedArchive(
-                archiveFile = prepared.file,
-                expectedSha256 = prepared.sha256,
-                rootfsVersion = "local-${prepared.sha256.take(8)}",
+            logStore.appendHostLog("Streaming local $kind archive directly into pdn instance '$stagingAlias'...")
+            var outcome = appContext.contentResolver.openInputStream(uri)?.use { input ->
+                streamArchiveToPdnInstall(
+                    alias = stagingAlias,
+                    input = BufferedInputStream(input, 64 * 1024),
+                    totalBytes = totalSize,
+                    expectedSha256 = expectedSha256,
+                )
+            } ?: throw IOException("Unable to open selected archive URI")
+
+            if (!outcome.isSuccess &&
+                kind == DetectedArchiveKind.XZ &&
+                outcome.stderrText.contains("archive_corrupt", ignoreCase = true)
+            ) {
+                logStore.appendHostLog(
+                    "Native XZ extraction reported archive_corrupt; streaming XZInputStream -> plain tar into pdn..."
+                )
+                cleanupInstanceIfExists(stagingAlias)
+                _state.value = RootfsInstallState.Extracting("decompressing-xz", AppI18n.strings().rootfsDecompressingXz)
+                outcome = appContext.contentResolver.openInputStream(uri)?.use { raw ->
+                    XZInputStream(BufferedInputStream(raw, 64 * 1024)).use { xzis ->
+                        streamArchiveToPdnInstall(
+                            alias = stagingAlias,
+                            input = xzis,
+                            totalBytes = -1L,
+                            expectedSha256 = null,
+                        )
+                    }
+                } ?: throw IOException("Unable to reopen selected XZ archive URI")
+            }
+
+            if (!outcome.isSuccess) {
+                cleanupInstanceIfExists(stagingAlias)
+                val errDetail = outcome.stderrText.lines().lastOrNull { it.isNotBlank() }
+                    ?: "exit=${outcome.exitCode}"
+                throw IOException("Rootfs extraction failed: $errDetail")
+            }
+
+            val finalSha = expectedSha256?.lowercase()?.takeIf { it.isNotBlank() } ?: outcome.sha256Hex
+            val meta = finalizeStagedRootfs(
+                stagingAlias = stagingAlias,
+                existingRootfs = existingRootfs,
+                expectedSha256 = finalSha,
+                rootfsVersion = "local-${finalSha.take(8)}",
                 onBeforeSwapStopEngine = onBeforeSwapStopEngine,
             )
             _state.value = RootfsInstallState.Ready(meta)
@@ -229,8 +275,99 @@ class RootfsManager(
             logStore.appendHostLog("Local rootfs import failed: $msg")
             _state.value = RootfsInstallState.Failed(msg)
             throw e
-        } finally {
-            rawStaged?.let { runCatching { it.delete() } }
+        }
+    }
+
+    private suspend fun streamArchiveToPdnInstall(
+        alias: String,
+        input: InputStream,
+        totalBytes: Long,
+        expectedSha256: String?,
+    ): StreamInstallOutcome {
+        val builder = runtime.pdnRuntime.installCustomFromStdin(alias, expectedSha256)
+        val process = builder.start()
+        val stderrBuf = ByteArrayOutputStream()
+
+        val stdoutThread = Thread({
+            val buf = ByteArray(4096)
+            try {
+                val stream = process.inputStream
+                while (true) {
+                    val n = stream.read(buf)
+                    if (n <= 0) break
+                    val chunk = buf.copyOf(n)
+                    logStore.appendRaw(chunk)
+                    val text = String(chunk, StandardCharsets.UTF_8)
+                    when {
+                        text.contains("Extracting rootfs", ignoreCase = true) ->
+                            _state.value = RootfsInstallState.Extracting("extracting", "Extracting ARM64 Debian rootfs...")
+
+                        text.contains("Verifying SHA256", ignoreCase = true) ||
+                            text.contains("Computing SHA256", ignoreCase = true) ->
+                            _state.value = RootfsInstallState.Verifying("Verifying SHA-256...")
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }, "pdn-stream-stdout").apply {
+            isDaemon = true
+            start()
+        }
+
+        val stderrThread = Thread({
+            val buf = ByteArray(4096)
+            try {
+                val stream = process.errorStream
+                while (true) {
+                    val n = stream.read(buf)
+                    if (n <= 0) break
+                    stderrBuf.write(buf, 0, n)
+                    logStore.appendRaw(buf.copyOf(n))
+                }
+            } catch (_: Throwable) {
+            }
+        }, "pdn-stream-stderr").apply {
+            isDaemon = true
+            start()
+        }
+
+        val digest = MessageDigest.getInstance("SHA-256")
+        var streamed = 0L
+        var lastEmit = 0L
+
+        try {
+            BufferedOutputStream(process.outputStream, 64 * 1024).use { out ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val r = input.read(buf)
+                    if (r <= 0) break
+                    out.write(buf, 0, r)
+                    digest.update(buf, 0, r)
+                    streamed += r
+                    val now = System.currentTimeMillis()
+                    if (now - lastEmit >= 120L) {
+                        _state.value = RootfsInstallState.Downloading(streamed, totalBytes, resumed = false)
+                        lastEmit = now
+                    }
+                }
+                out.flush()
+            }
+            _state.value = RootfsInstallState.Extracting("extracting", "Extracting ARM64 Debian rootfs...")
+
+            val exitCode = process.waitFor()
+            stdoutThread.join(2_000L)
+            stderrThread.join(2_000L)
+
+            val shaHex = digest.digest().joinToString("") { "%02x".format(it) }
+            return StreamInstallOutcome(
+                exitCode = exitCode,
+                sha256Hex = shaHex,
+                stderrText = stderrBuf.toString(StandardCharsets.UTF_8),
+            )
+        } catch (t: Throwable) {
+            runCatching { process.destroyForcibly() }
+            throw t
         }
     }
 
@@ -270,9 +407,19 @@ class RootfsManager(
     private fun detectArchiveKind(file: File): DetectedArchiveKind {
         if (!file.isFile || file.length() < 6L) return DetectedArchiveKind.UNKNOWN
         val head = ByteArray(512)
-        val n = FileInputStream(file).use { it.read(head) }
+        val n = FileInputStream(file).use { readUpTo(it, head) }
+        return detectArchiveKindFromHeader(head, n)
+    }
+
+    private fun detectArchiveKindFromHeader(head: ByteArray, n: Int): DetectedArchiveKind {
         if (n < 6) return DetectedArchiveKind.UNKNOWN
 
+        // ZSTD: 28 B5 2F FD
+        if (head[0] == 0x28.toByte() && head[1] == 0xB5.toByte() &&
+            head[2] == 0x2F.toByte() && head[3] == 0xFD.toByte()
+        ) {
+            return DetectedArchiveKind.ZSTD
+        }
         // XZ: FD 37 7A 58 5A 00
         if (head[0] == 0xFD.toByte() && head[1] == 0x37.toByte() &&
             head[2] == 0x7A.toByte() && head[3] == 0x58.toByte() &&
@@ -283,12 +430,6 @@ class RootfsManager(
         // GZIP: 1F 8B
         if (head[0] == 0x1F.toByte() && head[1] == 0x8B.toByte()) {
             return DetectedArchiveKind.GZIP
-        }
-        // ZSTD: 28 B5 2F FD
-        if (head[0] == 0x28.toByte() && head[1] == 0xB5.toByte() &&
-            head[2] == 0x2F.toByte() && head[3] == 0xFD.toByte()
-        ) {
-            return DetectedArchiveKind.ZSTD
         }
         // TAR: "ustar" at byte offset 257
         if (n >= 263 &&
@@ -302,23 +443,50 @@ class RootfsManager(
     }
 
     private fun readHeaderDiagnostic(file: File): String {
-        val s = AppI18n.strings()
         val buf = ByteArray(24)
-        val n = runCatching { FileInputStream(file).use { it.read(buf) } }.getOrDefault(0)
+        val n = runCatching { FileInputStream(file).use { readUpTo(it, buf) } }.getOrDefault(0)
+        return formatHeaderDiagnostic(buf, n)
+    }
+
+    private fun formatHeaderDiagnostic(buf: ByteArray, n: Int): String {
+        val s = AppI18n.strings()
         if (n <= 0) return s.rootfsEmptyFile
         val hex = buf.take(n.coerceAtMost(12)).joinToString(" ") { "%02X".format(it) }
-        val ascii = buf.take(n).map { b ->
+        val ascii = buf.take(n.coerceAtMost(24)).map { b ->
             val c = b.toInt() and 0xFF
             if (c in 32..126) c.toChar() else '.'
         }.joinToString("")
         return fmt(s.rootfsHeaderDiagFmt, "hex" to hex, "ascii" to ascii)
     }
 
+    private fun readUpTo(input: InputStream, buf: ByteArray): Int {
+        var total = 0
+        while (total < buf.size) {
+            val r = input.read(buf, total, buf.size - total)
+            if (r <= 0) break
+            total += r
+        }
+        return total
+    }
+
+    private fun queryUriSizeBytes(uri: Uri): Long {
+        return runCatching {
+            appContext.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (idx >= 0 && !c.isNull(idx)) c.getLong(idx) else -1L
+                } else {
+                    -1L
+                }
+            } ?: -1L
+        }.getOrDefault(-1L)
+    }
+
     private suspend fun downloadWithResume(manifest: RootfsManifest): File {
         if (!downloadCacheDir.isDirectory && !downloadCacheDir.mkdirs()) {
             throw IOException("Cannot create download cache directory")
         }
-        val target = File(downloadCacheDir, "rootfs-${manifest.sha256.lowercase().take(16)}.tar.xz")
+        val target = File(downloadCacheDir, "rootfs-${manifest.sha256.lowercase().take(16)}.archive")
         downloadCacheDir.listFiles()?.forEach { file ->
             if (file != target && file.name.startsWith("rootfs-")) {
                 file.delete()
@@ -387,7 +555,7 @@ class RootfsManager(
     }
 
     private suspend fun streamToFile(
-        input: java.io.InputStream,
+        input: InputStream,
         target: File,
         append: Boolean,
         startOffset: Long,
@@ -414,33 +582,7 @@ class RootfsManager(
         _state.value = RootfsInstallState.Downloading(downloaded, totalBytes, resumed = append)
     }
 
-    private suspend fun verifySha256(file: File, expectedSha256: String) {
-        _state.value = RootfsInstallState.Verifying("Verifying SHA-256...")
-        logStore.appendHostLog("Verifying SHA-256 of ${file.name}...")
-        val digest = MessageDigest.getInstance("SHA-256")
-        FileInputStream(file).use { input ->
-            val buf = ByteArray(64 * 1024)
-            while (true) {
-                currentCoroutineContext().ensureActive()
-                val read = input.read(buf)
-                if (read <= 0) break
-                digest.update(buf, 0, read)
-            }
-        }
-        val actual = digest.digest().joinToString("") { "%02x".format(it) }
-        if (!actual.equals(expectedSha256, ignoreCase = true)) {
-            file.delete()
-            throw IOException("SHA-256 verification failed! Expected $expectedSha256, got $actual")
-        }
-        logStore.appendHostLog("SHA-256 verified OK (${actual.take(12)}...)")
-    }
-
-    /**
-     * Installs a verified archive via pdn-engine's native libarchive extractor.
-     * If `pdn` fails with `archive_corrupt` on an XZ archive, falls back to decompressing
-     * `.tar.xz` -> `.tar` via Java `org.tukaani.xz.XZInputStream` and retries extraction once.
-     */
-    private suspend fun installVerifiedArchive(
+    private suspend fun installVerifiedArchiveFile(
         archiveFile: File,
         expectedSha256: String,
         rootfsVersion: String,
@@ -457,7 +599,7 @@ class RootfsManager(
         cleanupInstanceIfExists(ROLLBACK_INSTANCE_NAME)
 
         _state.value = RootfsInstallState.Extracting("extracting", "Extracting ARM64 Debian rootfs...")
-        logStore.appendHostLog("Extracting rootfs into instance '$stagingAlias'...")
+        logStore.appendHostLog("Verifying & extracting rootfs into instance '$stagingAlias'...")
 
         var installResult = runPdnInstallArchive(stagingAlias, archiveFile, expectedSha256)
 
@@ -467,27 +609,49 @@ class RootfsManager(
         ) {
             logStore.appendHostLog(
                 "Native XZ extraction reported archive_corrupt (${installResult.message}); " +
-                    "falling back to XZInputStream -> plain tar..."
+                    "streaming XZInputStream -> plain tar into pdn..."
             )
             cleanupInstanceIfExists(stagingAlias)
             _state.value = RootfsInstallState.Extracting("decompressing-xz", AppI18n.strings().rootfsDecompressingXz)
-            val plainTar = File(downloadCacheDir, "fallback-rootfs.tar")
-            try {
-                val tarSha = decompressXzToPlainTar(archiveFile, plainTar)
-                _state.value = RootfsInstallState.Extracting("extracting", "Extracting plain tar rootfs...")
-                installResult = runPdnInstallArchive(stagingAlias, plainTar, tarSha)
-            } finally {
-                runCatching { plainTar.delete() }
+            val fallbackOutcome = XZInputStream(BufferedInputStream(FileInputStream(archiveFile), 64 * 1024)).use { xzis ->
+                streamArchiveToPdnInstall(
+                    alias = stagingAlias,
+                    input = xzis,
+                    totalBytes = -1L,
+                    expectedSha256 = null,
+                )
             }
-        }
-
-        if (!installResult.isSuccess) {
+            if (!fallbackOutcome.isSuccess) {
+                cleanupInstanceIfExists(stagingAlias)
+                throw IOException("Rootfs XZ fallback extraction failed (exit=${fallbackOutcome.exitCode})")
+            }
+        } else if (!installResult.isSuccess) {
             cleanupInstanceIfExists(stagingAlias)
             throw IOException(
                 "Rootfs extraction failed (${installResult.code}): ${installResult.message}"
             )
         }
 
+        return finalizeStagedRootfs(
+            stagingAlias = stagingAlias,
+            existingRootfs = existingRootfs,
+            expectedSha256 = expectedSha256,
+            rootfsVersion = rootfsVersion,
+            manifestNodeVersion = manifestNodeVersion,
+            manifestPiWebVersion = manifestPiWebVersion,
+            onBeforeSwapStopEngine = onBeforeSwapStopEngine,
+        )
+    }
+
+    private suspend fun finalizeStagedRootfs(
+        stagingAlias: String,
+        existingRootfs: Boolean,
+        expectedSha256: String,
+        rootfsVersion: String,
+        manifestNodeVersion: String = "",
+        manifestPiWebVersion: String = "",
+        onBeforeSwapStopEngine: suspend () -> Unit,
+    ): InstalledRootfsMeta {
         if (!runtime.isRootfsInstalled(stagingAlias)) {
             cleanupInstanceIfExists(stagingAlias)
             throw IOException(AppI18n.strings().rootfsMissingBinaries)
@@ -555,7 +719,11 @@ class RootfsManager(
             override fun onEvent(event: PdnEvent) {
                 val stage = event.stage ?: event.type ?: "extracting"
                 val detail = event.message ?: ""
-                _state.value = RootfsInstallState.Extracting(stage, detail)
+                if (stage == "verifying") {
+                    _state.value = RootfsInstallState.Verifying("Verifying SHA-256...")
+                } else {
+                    _state.value = RootfsInstallState.Extracting(stage, detail)
+                }
             }
 
             override fun onStdout(data: ByteArray) {
@@ -567,24 +735,6 @@ class RootfsManager(
             }
         },
     )
-
-    private suspend fun decompressXzToPlainTar(xzFile: File, tarOut: File): String {
-        if (tarOut.exists()) tarOut.delete()
-        val digest = MessageDigest.getInstance("SHA-256")
-        XZInputStream(BufferedInputStream(FileInputStream(xzFile))).use { xzis ->
-            BufferedOutputStream(FileOutputStream(tarOut)).use { out ->
-                val buf = ByteArray(64 * 1024)
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val r = xzis.read(buf)
-                    if (r <= 0) break
-                    out.write(buf, 0, r)
-                    digest.update(buf, 0, r)
-                }
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
 
     private fun cleanupInstanceIfExists(alias: String) {
         val dir = File(runtime.rootfsBaseDir, alias)

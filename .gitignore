@@ -26,6 +26,7 @@ keystore.properties
 
 # Rootfs build artifacts (anchored to repo root so app assets like pi-auth/manifest.json are never ignored)
 /rootfs-arm64.tar.xz
+/rootfs-arm64.tar.zst
 /manifest.json
 /SHA256SUMS
 /dist-apk/

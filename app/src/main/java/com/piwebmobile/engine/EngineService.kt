@@ -3,9 +3,10 @@
  *
  * Key responsibilities:
  * - Spawns `/usr/local/bin/pi-mobile-boot.sh` in its own PTY session/process group via [PdnTerminalSession].
- * - Polls `/api/web-auth` with Basic Auth (`Proxy.NO_PROXY`), using 1.5s polling during cold boot
- *   (120s grace window) and 5s Watchdog + 1s crash checks once running.
- * - Tears down the entire process group via `kill(-pgid, SIGTERM)` -> 3s wait -> `SIGKILL`.
+ * - Triggers instant `/api/web-auth` Basic Auth probing the moment Next.js prints `"Ready"` on PTY
+ *   (falling back to adaptive fast polling during cold boot and 5s Watchdog + 1s crash checks once running).
+ * - Avoids scanning `/proc` or blocking on unauthenticated rejection check during cold boot.
+ * - Tears down the entire process group via `kill(-pgid, SIGTERM)` -> fast wait -> `SIGKILL`.
  */
 package com.piwebmobile.engine
 
@@ -28,17 +29,20 @@ import com.piwebmobile.i18n.AppI18n
 import id.or.oo.pr.engine.PdnTerminalSession
 import java.io.File
 import java.net.Proxy
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -50,16 +54,6 @@ private data class WebAuthStatusResponse(
     val authenticated: Boolean = false,
 )
 
-/**
- * Independent ForegroundService (`specialUse`) hosting the PRoot + Pi-Web Node.js server.
- *
- * Responsibilities:
- * - Launches `pi-mobile-boot.sh` in its own PTY session/process group via PdnTerminalSession.
- * - Injects `PI_WEB_PASSWORD` strictly via process env (never CLI args).
- * - Runs a 5-second Basic Auth Watchdog against `GET http://127.0.0.1:30141/api/web-auth`.
- * - Automatically restarts the container when the process dies or consecutive probes fail.
- * - Tears down the entire process group via `kill(-pgid, SIGTERM)` -> 3s wait -> `SIGKILL`.
- */
 class EngineService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lifecycleMutex = Mutex()
@@ -80,11 +74,18 @@ class EngineService : Service() {
     @Volatile
     private var intentionalStop = false
 
+    @Volatile
+    private var everBecameRunningInBoot = false
+
+    private val readySignalChannel = Channel<Unit>(Channel.CONFLATED)
+
     private var logPumpJob: Job? = null
     private var watchdogJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var restartCount = 0
     private var processStartEpochMs = 0L
+    private var lastMemorySampleMs = 0L
+    private var cachedMemoryMb: Int? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -106,7 +107,7 @@ class EngineService : Service() {
                 serviceScope.launch {
                     lifecycleMutex.withLock {
                         intentionalStop = true
-                        stopProcessLocked()
+                        stopProcessLocked(gracePeriodMs = 900L)
                         intentionalStop = false
                         startProcessLocked(isRecovery = false)
                     }
@@ -139,7 +140,7 @@ class EngineService : Service() {
         intentionalStop = true
         watchdogJob?.cancel()
         logPumpJob?.cancel()
-        activeSession?.let { container.prootRuntime.terminateProcessGroup(it) }
+        activeSession?.let { container.prootRuntime.terminateProcessGroup(it, gracePeriodMs = 900L) }
         activeSession = null
         releaseWakeLock()
         EngineStateHolder.set(EngineStatus(phase = EnginePhase.STOPPED, detail = "Service stopped"))
@@ -152,7 +153,7 @@ class EngineService : Service() {
             intentionalStop = true
             watchdogJob?.cancel()
             watchdogJob = null
-            stopProcessLocked()
+            stopProcessLocked(gracePeriodMs = 1_500L)
             releaseWakeLock()
             EngineStateHolder.set(
                 EngineStatus(
@@ -211,6 +212,11 @@ class EngineService : Service() {
             val session = PdnTerminalSession.start(builder, 40, 120)
             activeSession = session
             processStartEpochMs = System.currentTimeMillis()
+            everBecameRunningInBoot = false
+            cachedMemoryMb = null
+            lastMemorySampleMs = 0L
+            while (readySignalChannel.tryReceive().isSuccess) { /* drain stale signal */ }
+
             container.logStore.appendHostLog(
                 "Pi-Web container started (pgid=${session.pid}, loopback=${BuildConfig.PI_WEB_HOST}:${BuildConfig.PI_WEB_PORT})"
             )
@@ -239,14 +245,14 @@ class EngineService : Service() {
         }
     }
 
-    private fun stopProcessLocked() {
+    private fun stopProcessLocked(gracePeriodMs: Long = 1_000L) {
         logPumpJob?.cancel()
         logPumpJob = null
         val session = activeSession
         activeSession = null
         if (session != null) {
             container.logStore.appendHostLog("Stopping Pi-Web process group (pgid=${session.pid})...")
-            container.prootRuntime.terminateProcessGroup(session, gracePeriodMs = 3_000L)
+            container.prootRuntime.terminateProcessGroup(session, gracePeriodMs = gracePeriodMs)
             container.logStore.appendHostLog("Process group ${session.pid} terminated cleanly.")
         }
     }
@@ -262,7 +268,17 @@ class EngineService : Service() {
                     break
                 }
                 when {
-                    n > 0 -> container.logStore.appendRaw(buf.copyOf(n))
+                    n > 0 -> {
+                        val chunk = buf.copyOf(n)
+                        container.logStore.appendRaw(chunk)
+                        if (!everBecameRunningInBoot) {
+                            val text = String(chunk, StandardCharsets.UTF_8)
+                            if (text.contains("Ready") || text.contains("127.0.0.1:30141")) {
+                                readySignalChannel.trySend(Unit)
+                            }
+                        }
+                    }
+
                     n < 0 -> break
                     else -> {
                         if (runCatching { session.poll() }.getOrNull() != null) break
@@ -277,6 +293,8 @@ class EngineService : Service() {
         watchdogJob?.cancel()
         watchdogJob = serviceScope.launch {
             var consecutiveProbeFailures = 0
+            var asyncUnauthCheckStarted = false
+
             while (isActive && !intentionalStop) {
                 val session = activeSession
                 val exited = session == null || session.isClosed ||
@@ -284,39 +302,67 @@ class EngineService : Service() {
 
                 if (exited) {
                     if (!intentionalStop) {
-                        container.logStore.appendHostLog("Watchdog detected Pi-Web process exit; restarting...")
+                        // If a seccomp-enabled process died before ever becoming ready, fall back safely
+                        if (!everBecameRunningInBoot && container.prootRuntime.isSeccompEnabled()) {
+                            container.logStore.appendHostLog(
+                                "Pi-Web exited before readiness under seccomp; switching to PROOT_NO_SECCOMP=1 fallback."
+                            )
+                            container.prootRuntime.markSeccompFallbackRequired()
+                        } else {
+                            container.logStore.appendHostLog("Watchdog detected Pi-Web process exit; restarting...")
+                        }
                         recoverEngine()
                         consecutiveProbeFailures = 0
+                        asyncUnauthCheckStarted = false
                     }
                     delay(WATCHDOG_INTERVAL_MS)
                     continue
                 }
 
                 val authOk = probeWebAuthWithBasicAuth()
-                val memMb = session?.pid?.let { readProcessGroupMemoryMb(it) }
+                val nowMs = System.currentTimeMillis()
 
                 if (authOk) {
                     consecutiveProbeFailures = 0
-                    val unauthRejected = EngineStateHolder.status.value.unauthenticatedRejectedOk
-                        ?: probeUnauthenticatedRejected()
+                    val justBecameRunning = !everBecameRunningInBoot
+                    everBecameRunningInBoot = true
+
+                    // Only sample /proc memory after server is up (every 15s) to avoid boot CPU contention
+                    if (!justBecameRunning && nowMs - lastMemorySampleMs >= MEMORY_SAMPLE_INTERVAL_MS) {
+                        cachedMemoryMb = session?.pid?.let { readProcessGroupMemoryMb(it) }
+                        lastMemorySampleMs = nowMs
+                    }
+
+                    val currentUnauth = EngineStateHolder.status.value.unauthenticatedRejectedOk
                     val status = EngineStatus(
                         phase = EnginePhase.RUNNING,
                         pid = session?.pid,
-                        memoryMb = memMb,
+                        memoryMb = cachedMemoryMb,
                         restartCount = restartCount,
                         lastAuthProbeOk = true,
-                        unauthenticatedRejectedOk = unauthRejected,
+                        unauthenticatedRejectedOk = currentUnauth,
                         detail = "Running on ${BuildConfig.PI_WEB_HOST}:${BuildConfig.PI_WEB_PORT}",
                     )
                     EngineStateHolder.set(status)
                     updateNotification(status)
+
+                    // Run unauthenticated-rejection check asynchronously so RUNNING state never stalls
+                    if (currentUnauth == null && !asyncUnauthCheckStarted) {
+                        asyncUnauthCheckStarted = true
+                        serviceScope.launch {
+                            val rejected = probeUnauthenticatedRejected()
+                            if (rejected != null) {
+                                EngineStateHolder.update { it.copy(unauthenticatedRejectedOk = rejected) }
+                            }
+                        }
+                    }
                 } else {
-                    val elapsedSinceStart = System.currentTimeMillis() - processStartEpochMs
+                    val elapsedSinceStart = nowMs - processStartEpochMs
                     if (elapsedSinceStart < COLD_START_GRACE_MS) {
                         EngineStateHolder.update {
                             it.copy(
                                 pid = session?.pid,
-                                memoryMb = memMb,
+                                memoryMb = null,
                                 lastAuthProbeOk = false,
                                 detail = "Booting Pi-Web (${elapsedSinceStart / 1000}s)...",
                             )
@@ -328,17 +374,30 @@ class EngineService : Service() {
                             "Watchdog Basic Auth probe failed ($consecutiveProbeFailures/$MAX_CONSECUTIVE_PROBE_FAILURES)"
                         )
                         if (consecutiveProbeFailures >= MAX_CONSECUTIVE_PROBE_FAILURES && !intentionalStop) {
+                            if (!everBecameRunningInBoot && container.prootRuntime.isSeccompEnabled()) {
+                                container.prootRuntime.markSeccompFallbackRequired()
+                            }
                             recoverEngine()
                             consecutiveProbeFailures = 0
+                            asyncUnauthCheckStarted = false
                         }
                     }
                 }
 
-                // While starting, probe every 1.5s so UI unblocks immediately once ready;
-                // once running, keep the 5s Watchdog interval (with 1s crash checks).
+                // Booting: wait on PTY "Ready" signal with adaptive short polling for instant wakeup;
+                // Running: 5s Watchdog interval with 1s crash checks.
                 val isBooting = EngineStateHolder.status.value.phase != EnginePhase.RUNNING
                 if (isBooting) {
-                    delay(1_500L)
+                    val elapsed = System.currentTimeMillis() - processStartEpochMs
+                    val waitMs = when {
+                        elapsed < 4_000L -> 250L
+                        elapsed < 15_000L -> 500L
+                        else -> 1_000L
+                    }
+                    val signaled = withTimeoutOrNull(waitMs) { readySignalChannel.receive() }
+                    if (signaled != null) {
+                        delay(40L) // Brief moment for listening socket accept() after stdout Ready line
+                    }
                 } else {
                     for (tick in 0 until 5) {
                         if (!isActive || intentionalStop) break
@@ -357,7 +416,7 @@ class EngineService : Service() {
         lifecycleMutex.withLock {
             if (intentionalStop) return
             restartCount++
-            stopProcessLocked()
+            stopProcessLocked(gracePeriodMs = 900L)
             val backoffMs = minOf(1_000L * restartCount, 3_000L)
             if (restartCount > 1) delay(backoffMs)
             startProcessLocked(isRecovery = true)
@@ -414,7 +473,6 @@ class EngineService : Service() {
     }
 
     private fun readProcessGroupMemoryMb(leaderPid: Int): Int? {
-        // Sum VmRSS across processes belonging to the same PGID (best-effort within app UID)
         var totalKb = 0L
         val procDir = File("/proc")
         val entries = procDir.listFiles() ?: return null
@@ -424,7 +482,6 @@ class EngineService : Service() {
             val rparen = statText.lastIndexOf(')')
             if (rparen <= 0 || rparen + 2 >= statText.length) continue
             val fields = statText.substring(rparen + 2).trim().split(' ')
-            // fields[0]=state, fields[1]=ppid, fields[2]=pgrp
             val pgrp = fields.getOrNull(2)?.toIntOrNull() ?: continue
             if (pid == leaderPid || pgrp == leaderPid) {
                 val statusLines = runCatching { File(entry, "status").readLines() }.getOrNull() ?: continue
@@ -540,8 +597,7 @@ class EngineService : Service() {
         private const val NOTIFICATION_CHANNEL_ID = "pi_web_engine_channel"
         private const val NOTIFICATION_ID = 30141
         private const val WATCHDOG_INTERVAL_MS = 5_000L
-        // Next.js + pi SDK cold boot inside PRoot can take >30s on mobile devices;
-        // do not prematurely kill and restart an alive booting process.
+        private const val MEMORY_SAMPLE_INTERVAL_MS = 15_000L
         private const val COLD_START_GRACE_MS = 120_000L
         private const val MAX_CONSECUTIVE_PROBE_FAILURES = 6
 

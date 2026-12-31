@@ -483,18 +483,26 @@ class PdnProotRuntime(
                 return false
             }
             val probeStartNs = System.nanoTime()
-            val works = runCatching {
+            val probeRes = runCatching {
                 val builder = pdnRuntime.exec(
                     name = instanceName,
                     command = listOf("/bin/sh", "-c", "/bin/true; /bin/true"),
                     configuration = defaultConfiguration(),
                 )
                 builder.environment().remove("PROOT_NO_SECCOMP")
-                runBoundedInPty(builder, 4_000L).isSuccess
-            }.getOrDefault(false)
+                runBoundedInPty(builder, 8_000L)
+            }.getOrNull()
+            val works = probeRes?.isSuccess == true
             val probeMs = (System.nanoTime() - probeStartNs) / 1_000_000L
+            val detail = when {
+                probeRes == null -> "err"
+                probeRes.isSuccess -> "ok"
+                probeRes.timedOut -> "timeout"
+                probeRes.error != null -> "err:${probeRes.error.take(24)}"
+                else -> "exit=${probeRes.status?.exitCode}/sig=${probeRes.status?.signal}"
+            }
             cachedSeccompWorking = works
-            lastSeccompSource = "probed:${probeMs}ms"
+            lastSeccompSource = "probed:${probeMs}ms:$detail"
             persistSeccompDecision(works)
             return works
         }
@@ -502,7 +510,8 @@ class PdnProotRuntime(
 
     private fun currentKernelFingerprint(): String {
         val kernelRelease = runCatching { Os.uname().release }.getOrDefault("unknown")
-        return "${Build.FINGERPRINT}|$kernelRelease"
+        // v2 invalidates stale 4s-timeout false negatives from earlier builds
+        return "v2|${Build.FINGERPRINT}|$kernelRelease"
     }
 
     private fun readPersistedSeccompDecision(): Boolean? {

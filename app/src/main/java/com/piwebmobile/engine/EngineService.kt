@@ -63,6 +63,13 @@ class EngineService : Service() {
     private val loopbackClient: OkHttpClient = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
         .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS) // Increased for cold boot
+        .build()
+
+    // Subsequent watchdog checks use a tighter timeout
+    private val watchdogClient: OkHttpClient = OkHttpClient.Builder()
+        .proxy(Proxy.NO_PROXY)
+        .connectTimeout(2, TimeUnit.SECONDS)
         .readTimeout(3, TimeUnit.SECONDS)
         .build()
 
@@ -339,7 +346,7 @@ class EngineService : Service() {
                     continue
                 }
 
-                val authOk = probeWebAuthWithBasicAuth()
+                val authOk = probeWebAuthWithBasicAuth(isColdBoot = !everBecameRunningInBoot)
                 val nowMs = System.currentTimeMillis()
 
                 if (authOk) {
@@ -451,7 +458,7 @@ class EngineService : Service() {
     }
 
     private suspend fun runSingleDiagnosticProbe() {
-        val authOk = probeWebAuthWithBasicAuth()
+        val authOk = probeWebAuthWithBasicAuth(isColdBoot = false)
         val unauthRejected = probeUnauthenticatedRejected()
         EngineStateHolder.update {
             it.copy(
@@ -464,15 +471,16 @@ class EngineService : Service() {
         )
     }
 
-    private fun probeWebAuthWithBasicAuth(): Boolean {
+    private fun probeWebAuthWithBasicAuth(isColdBoot: Boolean): Boolean {
         val header = container.authSecretManager.basicAuthHeaderValue()
         val request = Request.Builder()
             .url(WEB_AUTH_URL)
             .header("Authorization", header)
             .get()
             .build()
+        val client = if (isColdBoot) loopbackClient else watchdogClient
         return runCatching {
-            loopbackClient.newCall(request).execute().use { resp ->
+            client.newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) return@use false
                 val body = resp.body.string()
                 if (body.isBlank()) return@use false
@@ -488,7 +496,7 @@ class EngineService : Service() {
             .get()
             .build()
         return runCatching {
-            loopbackClient.newCall(request).execute().use { resp ->
+            watchdogClient.newCall(request).execute().use { resp ->
                 if (resp.code == 401 || resp.code == 403) return@use true
                 if (!resp.isSuccessful) return@use null
                 val body = resp.body.string()

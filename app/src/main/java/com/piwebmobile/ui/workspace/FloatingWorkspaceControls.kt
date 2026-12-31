@@ -111,7 +111,7 @@ import kotlinx.coroutines.delay
 
 private const val HIDE_CONTROLS_DURATION_MS = 15_000L
 private const val DRAG_HOLD_TIMEOUT_MS = 8_000L
-private const val DRAG_HINT_TEXT = "长按8s可以拖动"
+private const val DRAG_HINT_TEXT = "长按8s可以拖动小圆钮"
 private const val TRIGGER_HEIGHT_DP = 38f
 private const val BASE_BOTTOM_MARGIN_DP = 10f
 

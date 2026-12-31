@@ -58,12 +58,24 @@ fun trimTabLabel(raw: String, maxCodePoints: Int = MAX_TAB_LABEL_CHARS): String 
 }
 
 @Serializable
+data class TabViewState(
+    val url: String = "",
+    val scrollTop: Int = 0,
+    val scrollRatio: Float = 0f,
+    val anchorKey: String = "",
+    val anchorOffsetRatio: Float = 0f,
+    val expandedKeys: List<String> = emptyList(),
+    val updatedAtMs: Long = 0L,
+)
+
+@Serializable
 data class PersistedTabRecord(
     val id: String,
     val url: String,
     val title: String = "Pi-Web",
     val customName: String? = null,
     val lastUserSentence: String = "",
+    val viewState: TabViewState? = null, // 新增：保存会话的滚动与展开态
 )
 
 data class WebTabUiState(
@@ -114,6 +126,8 @@ private class ManagedTab(
     var isCrashed: Boolean = false,
     var lastAccessedAtMs: Long = System.currentTimeMillis(),
     var bridgePort: WebExtension.Port? = null,
+    var pendingRestoreState: TabViewState? = null,
+    var currentViewState: TabViewState? = null, // 运行时状态
 ) {
     fun toUiState(): WebTabUiState = WebTabUiState(
         id = id,
@@ -127,6 +141,15 @@ private class ManagedTab(
         canGoForward = canGoForward,
         isHibernated = isHibernated,
         isCrashed = isCrashed,
+    )
+
+    fun toPersistedRecord(): PersistedTabRecord = PersistedTabRecord(
+        id = id,
+        url = url,
+        title = title,
+        customName = customName,
+        lastUserSentence = lastUserSentence,
+        viewState = currentViewState,
     )
 }
 
@@ -159,6 +182,7 @@ class WebTabManager(
     private var loadedAfterAuth = false
     private var desktopModeEnabled = false
     private var webZoomPercent: Int = DEFAULT_WEB_ZOOM_PERCENT
+    private var pendingPersistRunnable: Runnable? = null
 
     private val _snapshot = MutableStateFlow(TabPoolSnapshot())
     val snapshot: StateFlow<TabPoolSnapshot> = _snapshot.asStateFlow()
@@ -228,7 +252,10 @@ class WebTabManager(
                                     lastUserSentence = trimTabLabel(rec.lastUserSentence),
                                     select = false,
                                     loadImmediately = true,
-                                )
+                                ).also {
+                                    it.currentViewState = rec.viewState
+                                    it.pendingRestoreState = rec.viewState
+                                }
                             }
                             val targetId = savedActiveId?.takeIf { id -> tabs.any { it.id == id } }
                                 ?: tabs.first().id
@@ -438,6 +465,7 @@ class WebTabManager(
             val toHibernateCount = ((inactiveCandidates.size + 1) / 2).coerceAtLeast(1)
             inactiveCandidates.take(toHibernateCount).forEach { tab ->
                 logStore.appendHostLog("Memory critical (level=$level): hibernating LRU tab '${tab.toUiState().displayLabel}'")
+                tab.pendingRestoreState = tab.currentViewState
                 runCatching { tab.session?.close() }
                 tab.session = null
                 tab.isHibernated = true
@@ -547,6 +575,16 @@ class WebTabManager(
                             .put("zoomPercent", webZoomPercent),
                     )
                 }
+                tab.pendingRestoreState?.let { state ->
+                    tab.pendingRestoreState = null
+                    runCatching {
+                        port.postMessage(
+                            JSONObject()
+                                .put("type", "restoreTabViewState")
+                                .put("state", JSONObject(json.encodeToString(state))),
+                        )
+                    }
+                }
             }
 
             override fun onMessage(
@@ -569,6 +607,19 @@ class WebTabManager(
                     }
                     if (changed) {
                         emitSnapshotAndPersist()
+                    }
+                } else if (payload.optString("type") == "tabViewState") {
+                    val stateJson = payload.optJSONObject("state")
+                    if (stateJson != null) {
+                        runCatching {
+                            json.decodeFromString<TabViewState>(stateJson.toString())
+                        }.onSuccess { parsed ->
+                            if (parsed.url.startsWith(GeckoRuntimeHolder.PI_WEB_ORIGIN)) {
+                                tab.url = parsed.url
+                            }
+                            tab.currentViewState = parsed
+                            scheduleDebouncedPersist()
+                        }
                     }
                 }
                 return null
@@ -665,6 +716,7 @@ class WebTabManager(
 
             override fun onCrash(session: GeckoSession) {
                 logStore.appendHostLog("GeckoSession crashed on tab '${tab.toUiState().displayLabel}'; recovering...")
+                tab.pendingRestoreState = tab.currentViewState
                 tab.isCrashed = true
                 tab.isLoading = false
                 if (tab.id == activeTabId) {
@@ -679,6 +731,7 @@ class WebTabManager(
 
             override fun onKill(session: GeckoSession) {
                 logStore.appendHostLog("GeckoSession content process killed on tab '${tab.toUiState().displayLabel}'")
+                tab.pendingRestoreState = tab.currentViewState
                 tab.isCrashed = true
                 tab.isLoading = false
                 if (tab.id == activeTabId) {
@@ -743,15 +796,23 @@ class WebTabManager(
 
     private fun emitSnapshotAndPersist() {
         emitSnapshot()
-        val persisted = tabs.map {
-            PersistedTabRecord(
-                id = it.id,
-                url = it.url,
-                title = it.title,
-                customName = it.customName,
-                lastUserSentence = it.lastUserSentence,
-            )
+        persistTabsNow()
+    }
+
+    private fun scheduleDebouncedPersist() {
+        pendingPersistRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            pendingPersistRunnable = null
+            persistTabsNow()
         }
+        pendingPersistRunnable = r
+        mainHandler.postDelayed(r, 800L)
+    }
+
+    private fun persistTabsNow() {
+        pendingPersistRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingPersistRunnable = null
+        val persisted = tabs.map { it.toPersistedRecord() }
         val activeId = activeTabId
         scope.launch {
             val encoded = json.encodeToString(persisted)

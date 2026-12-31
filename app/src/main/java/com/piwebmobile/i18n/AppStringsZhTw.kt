@@ -65,7 +65,7 @@ internal object AppStringsZhTw : AppStrings {
     override val authFailedFmt: String = "驗證失敗：{message}"
     override val connectingLocalPiWeb: String = "正在連線本機 Pi-Web..."
 
-    override val dragHintText: String = "長按8s可拖曳小圓鈕"
+    override val dragHintText: String = "長按8s可拖曳小方鈕"
     override val cdSwitchTabs: String = "切換分頁"
     override val cdActionsMenu: String = "功能選單"
     override val actionSplit: String = "分割畫面"

@@ -11,7 +11,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -32,12 +31,10 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -66,6 +63,7 @@ import com.piwebmobile.ui.theme.PiWebPageHeader
 import com.piwebmobile.ui.theme.PiWebPalette
 import com.piwebmobile.ui.theme.PiWebSection
 import com.piwebmobile.ui.theme.PiWebSharpShape
+import com.piwebmobile.ui.theme.piWebSecondaryButtonColors
 import kotlinx.coroutines.launch
 
 @Composable
@@ -183,8 +181,9 @@ fun KeepAliveCenterScreen(
                     if (isAuditing) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
-                    OutlinedButton(
+                    Button(
                         shape = PiWebSharpShape,
+                        colors = piWebSecondaryButtonColors(),
                         onClick = {
                             scope.launch {
                                 isAuditing = true
@@ -220,8 +219,9 @@ fun KeepAliveCenterScreen(
                                 color = PiWebPalette.TextMuted,
                             )
                         }
-                        OutlinedButton(
+                        Button(
                             shape = PiWebSharpShape,
+                            colors = piWebSecondaryButtonColors(),
                             onClick = {
                                 runCatching {
                                     context.startActivity(helper.createIgnoreBatteryOptimizationsIntent())
@@ -231,8 +231,6 @@ fun KeepAliveCenterScreen(
                             Text(s.keepAliveGoSettingsBtn)
                         }
                     }
-
-                    HorizontalDivider(thickness = 1.dp, color = PiWebPalette.Border)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -276,8 +274,9 @@ fun KeepAliveCenterScreen(
                         )
                     }
 
-                    OutlinedButton(
+                    Button(
                         shape = PiWebSharpShape,
+                        colors = piWebSecondaryButtonColors(),
                         onClick = {
                             runCatching { context.startActivity(helper.createAppDetailsSettingsIntent()) }
                         },
@@ -297,7 +296,6 @@ fun KeepAliveCenterScreen(
                     Surface(
                         color = PiWebPalette.BgPanel,
                         contentColor = PiWebPalette.Text,
-                        border = BorderStroke(1.dp, PiWebPalette.Border),
                         shape = PiWebSharpShape,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -316,7 +314,6 @@ fun KeepAliveCenterScreen(
                         Text(s.keepAliveCopyScriptBtn)
                     }
 
-                    HorizontalDivider(thickness = 1.dp, color = PiWebPalette.Border)
                     Text(s.keepAliveExternalToolsTitle, style = MaterialTheme.typography.titleSmall, color = PiWebPalette.Text)
                     Text(
                         text = fmt(s.keepAliveExternalToolsGuideFmt, "pkg" to helper.packageName),
@@ -412,7 +409,6 @@ fun KeepAliveCenterScreen(
                                 color = PiWebPalette.TextMuted,
                             )
                         }
-                        HorizontalDivider(thickness = 1.dp, color = PiWebPalette.Border)
                         Text(
                             text = fmt(s.keepAliveRevokeHeaderFmt, "pkg" to helper.packageName),
                             fontWeight = FontWeight.Bold,

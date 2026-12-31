@@ -24,12 +24,16 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardColors
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -130,6 +134,7 @@ data class PiWebThemeTokens(
     val bgHover: Color,
     val bgSelected: Color,
     val border: Color,
+    val borderSubtle: Color,
     val borderStrong: Color,
     val text: Color,
     val textMuted: Color,
@@ -164,16 +169,13 @@ private fun buildTokens(
     success: Color = if (isDark) Color(0xFF4ADE80) else Color(0xFF166534),
 ): PiWebThemeTokens {
     val bgSubtle = bgPanel.copy(alpha = 0.5f).compositeOver(bg)
-    val borderStrong = if (isDark) {
-        text.copy(alpha = 0.34f).compositeOver(border)
-    } else {
-        text.copy(alpha = 0.14f).compositeOver(border)
-    }
+    val borderSubtle = border.copy(alpha = if (isDark) 0.32f else 0.42f).compositeOver(bg)
+    val borderStrong = border.copy(alpha = if (isDark) 0.65f else 0.75f).compositeOver(bg)
     val accentSoft = accent.copy(alpha = if (isDark) 0.18f else 0.11f).compositeOver(bg)
     val dangerBg = danger.copy(alpha = if (isDark) 0.15f else 0.08f).compositeOver(bg)
-    val dangerBorder = danger.copy(alpha = if (isDark) 0.45f else 0.35f).compositeOver(bg)
+    val dangerBorder = danger.copy(alpha = if (isDark) 0.30f else 0.22f).compositeOver(bg)
     val successBg = success.copy(alpha = if (isDark) 0.15f else 0.08f).compositeOver(bg)
-    val successBorder = success.copy(alpha = if (isDark) 0.45f else 0.35f).compositeOver(bg)
+    val successBorder = success.copy(alpha = if (isDark) 0.30f else 0.22f).compositeOver(bg)
 
     return PiWebThemeTokens(
         id = id,
@@ -184,6 +186,7 @@ private fun buildTokens(
         bgHover = bgHover,
         bgSelected = bgSelected,
         border = border,
+        borderSubtle = borderSubtle,
         borderStrong = borderStrong,
         text = text,
         textMuted = textMuted,
@@ -444,6 +447,8 @@ object PiWebPalette {
         @Composable get() = LocalPiWebPalette.current.bgSelected
     val Border: Color
         @Composable get() = LocalPiWebPalette.current.border
+    val BorderSubtle: Color
+        @Composable get() = LocalPiWebPalette.current.borderSubtle
     val BorderStrong: Color
         @Composable get() = LocalPiWebPalette.current.borderStrong
 
@@ -522,8 +527,8 @@ private fun PiWebThemeTokens.toMaterialColorScheme() = if (isDark) {
         surfaceContainer = bgPanel,
         surfaceContainerHigh = bgHover,
         surfaceContainerHighest = bgSelected,
-        outline = borderStrong,
-        outlineVariant = border,
+        outline = borderSubtle,
+        outlineVariant = borderSubtle,
         error = danger,
         onError = bg,
         errorContainer = dangerBg,
@@ -554,8 +559,8 @@ private fun PiWebThemeTokens.toMaterialColorScheme() = if (isDark) {
         surfaceContainer = bgPanel,
         surfaceContainerHigh = bgHover,
         surfaceContainerHighest = bgSelected,
-        outline = borderStrong,
-        outlineVariant = border,
+        outline = borderSubtle,
+        outlineVariant = borderSubtle,
         error = danger,
         onError = Color.White,
         errorContainer = dangerBg,
@@ -571,11 +576,43 @@ fun piWebCardColors(containerColor: Color = PiWebPalette.Bg): CardColors =
     )
 
 @Composable
-fun piWebCardBorder(color: Color = PiWebPalette.Border): BorderStroke =
-    BorderStroke(1.dp, color)
+fun piWebCardBorder(color: Color = PiWebPalette.BorderSubtle): BorderStroke =
+    BorderStroke(0.5.dp, color)
 
 /**
- * Full-bleed sharp-cornered top header bar matching upstream Pi-Web's `.config-panel-header`.
+ * Borderless flat tonal button colors replacing heavy-bordered OutlinedButton,
+ * matching upstream Pi-Web's quiet surface-filled secondary controls.
+ */
+@Composable
+fun piWebSecondaryButtonColors(): ButtonColors =
+    ButtonDefaults.buttonColors(
+        containerColor = PiWebPalette.BgPanel,
+        contentColor = PiWebPalette.Text,
+        disabledContainerColor = PiWebPalette.BgSubtle,
+        disabledContentColor = PiWebPalette.TextDim,
+    )
+
+/**
+ * Near-borderless flat input field colors matching upstream Pi-Web's quiet text inputs.
+ */
+@Composable
+fun piWebTextFieldColors(): TextFieldColors =
+    OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = PiWebPalette.BgPanel,
+        unfocusedContainerColor = PiWebPalette.BgPanel,
+        disabledContainerColor = PiWebPalette.BgSubtle,
+        focusedBorderColor = PiWebPalette.Accent,
+        unfocusedBorderColor = Color.Transparent,
+        disabledBorderColor = Color.Transparent,
+        focusedTextColor = PiWebPalette.Text,
+        unfocusedTextColor = PiWebPalette.Text,
+        focusedLabelColor = PiWebPalette.Accent,
+        unfocusedLabelColor = PiWebPalette.TextMuted,
+        cursorColor = PiWebPalette.Accent,
+    )
+
+/**
+ * Full-bleed sharp-cornered borderless top header bar matching upstream Pi-Web.
  */
 @Composable
 fun PiWebPageHeader(
@@ -617,20 +654,19 @@ fun PiWebPageHeader(
                 actions()
             }
         }
-        HorizontalDivider(thickness = 1.dp, color = PiWebPalette.Border)
     }
 }
 
 /**
- * Edge-to-edge zero-gap flat section separated by a crisp 1dp bottom hairline divider,
- * replacing floating rounded cards and outer margins.
+ * Edge-to-edge borderless flat section aligned with upstream Pi-Web's `.settings-general-section`
+ * (clean canvas rhythm without prominent divider lines or outer card boxes).
  */
 @Composable
 fun PiWebSection(
     modifier: Modifier = Modifier,
     containerColor: Color = PiWebPalette.Bg,
-    dividerColor: Color = PiWebPalette.Border,
-    showBottomDivider: Boolean = true,
+    dividerColor: Color = PiWebPalette.BorderSubtle,
+    showBottomDivider: Boolean = false,
     contentSpacing: Dp = 10.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -647,7 +683,7 @@ fun PiWebSection(
             content = content,
         )
         if (showBottomDivider) {
-            HorizontalDivider(thickness = 1.dp, color = dividerColor)
+            HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
         }
     }
 }

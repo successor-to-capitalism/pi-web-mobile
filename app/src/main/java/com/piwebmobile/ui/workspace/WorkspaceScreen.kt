@@ -10,7 +10,6 @@ import android.content.res.Configuration
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +28,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -74,6 +72,7 @@ import com.piwebmobile.ui.theme.AppThemeHolder
 import com.piwebmobile.ui.theme.AppThemePreference
 import com.piwebmobile.ui.theme.PiWebPalette
 import com.piwebmobile.ui.theme.PiWebSharpShape
+import com.piwebmobile.ui.theme.piWebSecondaryButtonColors
 import kotlinx.coroutines.launch
 
 enum class WorkspaceSection {
@@ -246,7 +245,6 @@ fun WorkspaceScreen(
                 Surface(
                     color = PiWebPalette.DangerBg,
                     contentColor = PiWebPalette.Danger,
-                    border = BorderStroke(1.dp, PiWebPalette.DangerBorder),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -263,8 +261,9 @@ fun WorkspaceScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        OutlinedButton(
+                        Button(
                             shape = PiWebSharpShape,
+                            colors = piWebSecondaryButtonColors(),
                             onClick = {
                                 openKeepAliveDirectly = true
                                 currentSection = WorkspaceSection.SETTINGS
@@ -330,8 +329,9 @@ fun WorkspaceScreen(
                                 color = PiWebPalette.TextMuted,
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(
+                                Button(
                                     shape = PiWebSharpShape,
+                                    colors = piWebSecondaryButtonColors(),
                                     onClick = { EngineService.restart(context) },
                                 ) {
                                     Text(s.restartEngine)
@@ -354,7 +354,6 @@ fun WorkspaceScreen(
                             if (recentLogs.isNotEmpty()) {
                                 Surface(
                                     color = PiWebPalette.BgPanel,
-                                    border = BorderStroke(1.dp, PiWebPalette.Border),
                                     shape = PiWebSharpShape,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
@@ -551,7 +550,6 @@ private fun EngineWakeupBanner(
     AnimatedVisibility(visible = visible) {
         Surface(
             color = PiWebPalette.BgPanel,
-            border = BorderStroke(1.dp, PiWebPalette.Border),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -584,7 +582,11 @@ private fun EngineWakeupBanner(
                         )
                     }
                     if (authState is WebAuthState.Failed) {
-                        OutlinedButton(shape = PiWebSharpShape, onClick = onRetryAuth) {
+                        Button(
+                            shape = PiWebSharpShape,
+                            colors = piWebSecondaryButtonColors(),
+                            onClick = onRetryAuth,
+                        ) {
                             Text(s.retry)
                         }
                     } else if (enginePhase == EnginePhase.STOPPED || enginePhase == EnginePhase.ERROR) {

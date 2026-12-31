@@ -61,7 +61,7 @@ fun ExtraKeysBar(
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(color = Color.White.copy(alpha = 0.25f))
+            HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.14f))
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(0.dp),
@@ -190,8 +190,8 @@ private fun ModifierKeyButton(
     onDoubleOrLongClick: () -> Unit,
 ) {
     val containerColor = when (state) {
-        ModifierState.OFF -> Color.Black
-        ModifierState.ARMED -> Color.Black
+        ModifierState.OFF -> Color(0xFF141414)
+        ModifierState.ARMED -> Color(0xFF2A2A2A)
         ModifierState.LOCKED -> Color.White
     }
     val contentColor = when (state) {
@@ -200,9 +200,9 @@ private fun ModifierKeyButton(
         ModifierState.LOCKED -> Color.Black
     }
     val borderStroke = when (state) {
-        ModifierState.OFF -> BorderStroke(1.dp, Color.White.copy(alpha = 0.35f))
-        ModifierState.ARMED -> BorderStroke(1.5.dp, Color.White)
-        ModifierState.LOCKED -> BorderStroke(1.5.dp, Color.White)
+        ModifierState.OFF -> null
+        ModifierState.ARMED -> BorderStroke(1.dp, Color.White)
+        ModifierState.LOCKED -> null
     }
     val displayText = when (state) {
         ModifierState.OFF -> label
@@ -249,13 +249,13 @@ private fun RepeatableKeyButton(
     val scope = rememberCoroutineScope()
 
     Surface(
-        color = Color.Black,
+        color = Color(0xFF141414),
         contentColor = if (enabled) {
             Color.White
         } else {
             Color.White.copy(alpha = 0.35f)
         },
-        border = BorderStroke(1.dp, Color.White.copy(alpha = if (enabled) 0.35f else 0.15f)),
+        border = null,
         shape = PiWebSharpShape,
         modifier = Modifier
             .height(34.dp)

@@ -65,7 +65,7 @@ internal object AppStringsZhCn : AppStrings {
     override val authFailedFmt: String = "鉴权失败：{message}"
     override val connectingLocalPiWeb: String = "正在连接本地 Pi-Web..."
 
-    override val dragHintText: String = "长按8s可以拖动小圆钮"
+    override val dragHintText: String = "长按8s可以拖动小方钮"
     override val cdSwitchTabs: String = "切换标签页"
     override val cdActionsMenu: String = "功能菜单"
     override val actionSplit: String = "分屏"

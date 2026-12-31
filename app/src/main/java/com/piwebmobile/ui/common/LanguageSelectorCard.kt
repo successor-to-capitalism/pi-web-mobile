@@ -2,12 +2,12 @@
  * Reusable language switcher section shared by [BootWizardScreen] and [SettingsScreen].
  *
  * Offers "Follow System" (auto-detecting system language and falling back to English if unsupported)
- * plus the exact 7 languages supported by upstream `agegr/pi-web`, styled with sharp 90-degree
- * corners and edge-to-edge zero-gap layout.
+ * plus the exact 7 languages supported by upstream `agegr/pi-web`, styled with borderless flat
+ * sharp-cornered tiles and zero gaps.
  */
 package com.piwebmobile.ui.common
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -58,7 +57,9 @@ fun LanguageSelectorCard(
         )
 
         FlowRow(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(PiWebPalette.BgPanel, PiWebSharpShape),
             horizontalArrangement = Arrangement.spacedBy(0.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
@@ -89,28 +90,23 @@ private fun LanguageOptionTile(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    Surface(
-        shape = PiWebSharpShape,
-        color = if (selected) PiWebPalette.AccentSoft else PiWebPalette.BgPanel,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) PiWebPalette.Accent else PiWebPalette.Border,
-        ),
-        shadowElevation = 0.dp,
-        modifier = Modifier.clickable(onClick = onClick),
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-        ) {
-            Text(
-                text = label,
-                fontSize = 13.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (selected) PiWebPalette.Accent else PiWebPalette.Text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .background(
+                color = if (selected) PiWebPalette.AccentSoft else PiWebPalette.BgPanel,
+                shape = PiWebSharpShape,
             )
-        }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+    ) {
+        Text(
+            text = label,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) PiWebPalette.Accent else PiWebPalette.Text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

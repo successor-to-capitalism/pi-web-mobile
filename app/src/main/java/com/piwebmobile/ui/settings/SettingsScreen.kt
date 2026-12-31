@@ -14,20 +14,16 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -45,12 +41,10 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -97,6 +91,8 @@ import com.piwebmobile.ui.theme.PiWebPageHeader
 import com.piwebmobile.ui.theme.PiWebPalette
 import com.piwebmobile.ui.theme.PiWebSection
 import com.piwebmobile.ui.theme.PiWebSharpShape
+import com.piwebmobile.ui.theme.piWebSecondaryButtonColors
+import com.piwebmobile.ui.theme.piWebTextFieldColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -470,24 +466,14 @@ fun SettingsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(IntrinsicSize.Min)
-                            .border(1.dp, PiWebPalette.Border, PiWebSharpShape),
+                            .background(PiWebPalette.BgPanel, PiWebSharpShape),
                     ) {
-                        orientationOptions.forEachIndexed { index, (mode, label) ->
+                        orientationOptions.forEach { (mode, label) ->
                             val selected = currentOrientationMode == mode
-                            if (index > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(1.dp)
-                                        .fillMaxHeight()
-                                        .background(PiWebPalette.Border),
-                                )
-                            }
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .fillMaxHeight()
                                     .background(if (selected) PiWebPalette.AccentSoft else PiWebPalette.BgPanel)
                                     .clickable {
                                         scope.launch {
@@ -622,6 +608,7 @@ fun SettingsScreen(
                                 suffix = { Text("%") },
                                 singleLine = true,
                                 shape = PiWebSharpShape,
+                                colors = piWebTextFieldColors(),
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Number,
                                     imeAction = ImeAction.Done,
@@ -632,8 +619,9 @@ fun SettingsScreen(
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        OutlinedButton(
+                        Button(
                             shape = PiWebSharpShape,
+                            colors = piWebSecondaryButtonColors(),
                             onClick = { submitZoomInput() },
                         ) {
                             Text(s.apply)
@@ -643,24 +631,14 @@ fun SettingsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(IntrinsicSize.Min)
-                            .border(1.dp, PiWebPalette.Border, PiWebSharpShape),
+                            .background(PiWebPalette.BgPanel, PiWebSharpShape),
                     ) {
-                        zoomPresets.forEachIndexed { index, preset ->
+                        zoomPresets.forEach { preset ->
                             val selected = activeZoomInt == preset
-                            if (index > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(1.dp)
-                                        .fillMaxHeight()
-                                        .background(PiWebPalette.Border),
-                                )
-                            }
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .fillMaxHeight()
                                     .background(if (selected) PiWebPalette.AccentSoft else PiWebPalette.BgPanel)
                                     .clickable { applyZoomValue(preset) }
                                     .padding(vertical = 8.dp),
@@ -707,16 +685,18 @@ fun SettingsScreen(
                         ) {
                             Text(s.settingsImportFiles, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        OutlinedButton(
+                        Button(
                             shape = PiWebSharpShape,
+                            colors = piWebSecondaryButtonColors(),
                             onClick = { importArchiveLauncher.launch(arrayOf("*/*")) },
                             enabled = !isAnyBusy,
                             modifier = Modifier.weight(1f),
                         ) {
                             Text(s.settingsImportArchive, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        OutlinedButton(
+                        Button(
                             shape = PiWebSharpShape,
+                            colors = piWebSecondaryButtonColors(),
                             onClick = { importFolderLauncher.launch(null) },
                             enabled = !isAnyBusy,
                             modifier = Modifier.weight(1f),
@@ -724,8 +704,6 @@ fun SettingsScreen(
                             Text(s.settingsImportFolder, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-
-                    HorizontalDivider(thickness = 1.dp, color = PiWebPalette.Border)
 
                     if (entries.isEmpty()) {
                         Text(
@@ -737,16 +715,12 @@ fun SettingsScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .border(1.dp, PiWebPalette.Border, PiWebSharpShape),
+                                .background(PiWebPalette.BgPanel, PiWebSharpShape),
                         ) {
-                            entries.forEachIndexed { idx, entry ->
-                                if (idx > 0) {
-                                    HorizontalDivider(thickness = 1.dp, color = PiWebPalette.Border)
-                                }
+                            entries.forEach { entry ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(PiWebPalette.BgPanel)
                                         .padding(horizontal = 8.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -862,8 +836,9 @@ fun SettingsScreen(
                         ) {
                             Text(s.settingsExportBackup)
                         }
-                        OutlinedButton(
+                        Button(
                             shape = PiWebSharpShape,
+                            colors = piWebSecondaryButtonColors(),
                             enabled = !isAnyBusy,
                             onClick = { restorePiAgentLauncher.launch(arrayOf("*/*")) },
                         ) {
@@ -883,6 +858,7 @@ fun SettingsScreen(
                             placeholder = { Text(s.settingsProxyPlaceholder) },
                             singleLine = true,
                             shape = PiWebSharpShape,
+                            colors = piWebTextFieldColors(),
                             modifier = Modifier.fillMaxWidth(),
                         )
                         OutlinedTextField(
@@ -892,6 +868,7 @@ fun SettingsScreen(
                             placeholder = { Text(s.settingsProxyPlaceholder) },
                             singleLine = true,
                             shape = PiWebSharpShape,
+                            colors = piWebTextFieldColors(),
                             modifier = Modifier.fillMaxWidth(),
                         )
                         OutlinedTextField(
@@ -900,6 +877,7 @@ fun SettingsScreen(
                             label = { Text("NO_PROXY") },
                             singleLine = true,
                             shape = PiWebSharpShape,
+                            colors = piWebTextFieldColors(),
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -922,8 +900,9 @@ fun SettingsScreen(
                         ) {
                             Text(s.settingsProxySaveRestartBtn)
                         }
-                        OutlinedButton(
+                        Button(
                             shape = PiWebSharpShape,
+                            colors = piWebSecondaryButtonColors(),
                             onClick = {
                                 httpProxyInput = ""
                                 httpsProxyInput = ""
@@ -962,29 +941,31 @@ fun SettingsScreen(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(
+                        Button(
                             shape = PiWebSharpShape,
+                            colors = piWebSecondaryButtonColors(),
                             onClick = { EngineService.start(context) },
                             enabled = !isAnyBusy,
                         ) { Text(s.start) }
-                        OutlinedButton(
+                        Button(
                             shape = PiWebSharpShape,
+                            colors = piWebSecondaryButtonColors(),
                             onClick = { EngineService.restart(context) },
                             enabled = !isAnyBusy,
                         ) { Text(s.restart) }
-                        OutlinedButton(
+                        Button(
                             shape = PiWebSharpShape,
+                            colors = piWebSecondaryButtonColors(),
                             onClick = { EngineService.stop(context) },
                             enabled = engineStatus.phase != EnginePhase.STOPPED,
                         ) { Text(s.stop) }
-                        OutlinedButton(
+                        Button(
                             shape = PiWebSharpShape,
+                            colors = piWebSecondaryButtonColors(),
                             onClick = { EngineService.probeNow(context) },
                             enabled = engineStatus.phase == EnginePhase.RUNNING,
                         ) { Text(s.wizardAuthSelfCheck) }
                     }
-
-                    HorizontalDivider(thickness = 1.dp, color = PiWebPalette.Border)
 
                     Button(
                         shape = PiWebSharpShape,
@@ -1034,13 +1015,15 @@ fun SettingsScreen(
                             label = { Text(s.settingsManifestUrlLabel) },
                             singleLine = true,
                             shape = PiWebSharpShape,
+                            colors = piWebTextFieldColors(),
                             enabled = !isAnyBusy,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
+                        Button(
                             shape = PiWebSharpShape,
+                            colors = piWebSecondaryButtonColors(),
                             enabled = !isAnyBusy && manifestUrlInput.trim().startsWith("http"),
                             onClick = {
                                 scope.launch {
@@ -1067,8 +1050,9 @@ fun SettingsScreen(
                         ) {
                             Text(s.settingsUpdateRootfsOnline)
                         }
-                        OutlinedButton(
+                        Button(
                             shape = PiWebSharpShape,
+                            colors = piWebSecondaryButtonColors(),
                             enabled = !isAnyBusy,
                             onClick = { importLocalRootfsLauncher.launch(arrayOf("*/*")) },
                         ) {

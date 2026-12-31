@@ -42,6 +42,7 @@ import com.piwebmobile.browser.ActiveWebPrompt
 import com.piwebmobile.browser.WebPromptController
 import com.piwebmobile.i18n.LocalAppStrings
 import com.piwebmobile.ui.theme.PiWebSharpShape
+import com.piwebmobile.ui.theme.piWebTextFieldColors
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
 
@@ -245,6 +246,7 @@ private fun WebPromptHost(
                             onValueChange = { inputText = it },
                             singleLine = true,
                             shape = PiWebSharpShape,
+                            colors = piWebTextFieldColors(),
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }

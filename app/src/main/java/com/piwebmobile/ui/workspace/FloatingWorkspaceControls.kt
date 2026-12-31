@@ -107,6 +107,7 @@ import com.piwebmobile.i18n.LocalAppStrings
 import com.piwebmobile.i18n.fmt
 import com.piwebmobile.ui.theme.PiWebPalette
 import com.piwebmobile.ui.theme.PiWebSharpShape
+import com.piwebmobile.ui.theme.piWebTextFieldColors
 import kotlinx.coroutines.delay
 
 private const val HIDE_CONTROLS_DURATION_MS = 15_000L
@@ -474,11 +475,12 @@ private fun FloatingPillTrigger(
     Surface(
         onClick = onClick,
         shape = PiWebSharpShape,
-        color = if (active) PiWebPalette.AccentSoft else PiWebPalette.Bg.copy(alpha = 0.96f),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (active) PiWebPalette.Accent else PiWebPalette.BorderStrong,
-        ),
+        color = if (active) PiWebPalette.AccentSoft else PiWebPalette.BgPanel.copy(alpha = 0.94f),
+        border = if (active) {
+            BorderStroke(0.5.dp, PiWebPalette.Accent.copy(alpha = 0.55f))
+        } else {
+            BorderStroke(0.5.dp, PiWebPalette.BorderSubtle)
+        },
         shadowElevation = 0.dp,
         modifier = Modifier.height(38.dp),
     ) {
@@ -501,11 +503,12 @@ private fun FloatingSquareTrigger(
     Surface(
         onClick = onClick,
         shape = PiWebSharpShape,
-        color = if (active) PiWebPalette.AccentSoft else PiWebPalette.Bg.copy(alpha = 0.96f),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (active) PiWebPalette.Accent else PiWebPalette.BorderStrong,
-        ),
+        color = if (active) PiWebPalette.AccentSoft else PiWebPalette.BgPanel.copy(alpha = 0.94f),
+        border = if (active) {
+            BorderStroke(0.5.dp, PiWebPalette.Accent.copy(alpha = 0.55f))
+        } else {
+            BorderStroke(0.5.dp, PiWebPalette.BorderSubtle)
+        },
         shadowElevation = 0.dp,
         modifier = Modifier.size(38.dp),
     ) {
@@ -530,7 +533,7 @@ private fun ActionsVerticalColumn(
     Surface(
         shape = PiWebSharpShape,
         color = PiWebPalette.Bg,
-        border = BorderStroke(1.dp, PiWebPalette.Border),
+        border = BorderStroke(0.5.dp, PiWebPalette.BorderSubtle),
         shadowElevation = 0.dp,
         modifier = Modifier
             .width(172.dp)
@@ -542,7 +545,6 @@ private fun ActionsVerticalColumn(
             verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             MenuDragHintHeader()
-            HorizontalDivider(thickness = 1.dp, color = PiWebPalette.Border)
             CompactActionRow(
                 icon = Icons.Default.Language,
                 label = "Pi-Web",
@@ -571,8 +573,8 @@ private fun ActionsVerticalColumn(
             )
 
             HorizontalDivider(
-                thickness = 1.dp,
-                color = PiWebPalette.Border,
+                thickness = 0.5.dp,
+                color = PiWebPalette.BorderSubtle,
             )
 
             CompactActionRow(
@@ -652,7 +654,7 @@ private fun SessionTabsMenu(
     Surface(
         shape = PiWebSharpShape,
         color = PiWebPalette.Bg,
-        border = BorderStroke(1.dp, PiWebPalette.Border),
+        border = BorderStroke(0.5.dp, PiWebPalette.BorderSubtle),
         shadowElevation = 0.dp,
         modifier = Modifier
             .width(248.dp)
@@ -664,7 +666,6 @@ private fun SessionTabsMenu(
             verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             MenuDragHintHeader()
-            HorizontalDivider(thickness = 1.dp, color = PiWebPalette.Border)
             if (tabs.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -679,10 +680,7 @@ private fun SessionTabsMenu(
                     )
                 }
             } else {
-                tabs.forEachIndexed { idx, tab ->
-                    if (idx > 0) {
-                        HorizontalDivider(thickness = 1.dp, color = PiWebPalette.Border)
-                    }
+                tabs.forEach { tab ->
                     val selected = tab.id == activeTabId
                     Row(
                         modifier = Modifier
@@ -795,6 +793,7 @@ private fun RenameTabDialog(
                     },
                     singleLine = true,
                     shape = PiWebSharpShape,
+                    colors = piWebTextFieldColors(),
                     placeholder = {
                         Text(
                             text = s.renameTabPlaceholder,

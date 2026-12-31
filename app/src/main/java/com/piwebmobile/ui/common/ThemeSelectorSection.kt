@@ -1,7 +1,7 @@
 /**
  * Appearance / Theme template selector aligned 1:1 with upstream `agegr/pi-web` Settings > General.
  *
- * Layout mirrors upstream's 4-row sharp-cornered swatch grid with zero outer gaps:
+ * Near-borderless sharp-cornered 4-row swatch block with zero gaps:
  * - Row 1: Follow System (`auto`) with light + dark preview chips
  * - Row 2: 5 light palettes (`light`, `mist`, `lilac`, `sand`, `rose`)
  * - Row 3: 5 dark palettes (`dark`, `pine`, `dusk`, `ember`, `slate`) aligned by hue beneath light row
@@ -9,7 +9,6 @@
  */
 package com.piwebmobile.ui.common
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,9 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -64,19 +61,14 @@ fun ThemeSelectorSection(
             color = PiWebPalette.TextMuted,
         )
 
-        // Seamless sharp-cornered 4-row swatch table matching upstream Pi-Web
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, PiWebPalette.Border, PiWebSharpShape),
-        ) {
+        // Seamless borderless 4-row swatch block matching upstream Pi-Web
+        Column(modifier = Modifier.fillMaxWidth()) {
             // Row 1: Follow System
             SystemThemeSwatchRow(
                 label = s.themeSystem,
                 selected = selectedPreference == AppThemePreference.AUTO,
                 onClick = { onSelectPreference(AppThemePreference.AUTO) },
             )
-            HorizontalDivider(thickness = 1.dp, color = PiWebPalette.Border)
 
             // Row 2: 5 Light Themes
             ThemeSwatchRow(
@@ -86,7 +78,6 @@ fun ThemeSelectorSection(
                 strings = s,
                 onSelect = onSelectPreference,
             )
-            HorizontalDivider(thickness = 1.dp, color = PiWebPalette.Border)
 
             // Row 3: 5 Dark Themes (hue-aligned under light themes)
             ThemeSwatchRow(
@@ -96,7 +87,6 @@ fun ThemeSelectorSection(
                 strings = s,
                 onSelect = onSelectPreference,
             )
-            HorizontalDivider(thickness = 1.dp, color = PiWebPalette.Border)
 
             // Row 4: High-Contrast Pair + Zenburn
             ThemeSwatchRow(
@@ -117,15 +107,20 @@ private fun SystemThemeSwatchRow(
     onClick: () -> Unit,
 ) {
     val activeAccent = PiWebPalette.Accent
-    Surface(
-        shape = PiWebSharpShape,
-        color = PiWebPalette.BgPanel,
-        border = if (selected) BorderStroke(2.dp, activeAccent) else null,
-        shadowElevation = 0.dp,
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(40.dp)
+            .background(if (selected) PiWebPalette.AccentSoft else PiWebPalette.BgPanel, PiWebSharpShape)
+            .then(
+                if (selected) {
+                    Modifier.border(1.5.dp, activeAccent, PiWebSharpShape)
+                } else {
+                    Modifier
+                },
+            )
             .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
         Row(
             modifier = Modifier
@@ -137,15 +132,13 @@ private fun SystemThemeSwatchRow(
             Box(
                 modifier = Modifier
                     .size(12.dp)
-                    .background(PiWebPalettes.Light.bg, PiWebSharpShape)
-                    .border(1.dp, PiWebPalettes.Light.border, PiWebSharpShape),
+                    .background(PiWebPalettes.Light.bg, PiWebSharpShape),
             )
             Spacer(modifier = Modifier.width(3.dp))
             Box(
                 modifier = Modifier
                     .size(12.dp)
-                    .background(PiWebPalettes.Dark.bg, PiWebSharpShape)
-                    .border(1.dp, PiWebPalettes.Dark.border, PiWebSharpShape),
+                    .background(PiWebPalettes.Dark.bg, PiWebSharpShape),
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
@@ -168,7 +161,6 @@ private fun ThemeSwatchRow(
     strings: AppStrings,
     onSelect: (AppThemePreference) -> Unit,
 ) {
-    val dividerColor = PiWebPalette.Border
     val activeRingColor = PiWebPalette.Accent
 
     Row(
@@ -176,17 +168,9 @@ private fun ThemeSwatchRow(
             .fillMaxWidth()
             .height(42.dp),
     ) {
-        items.forEachIndexed { index, pref ->
+        items.forEach { pref ->
             val palette = PiWebPalettes.tokensFor(pref, systemInDarkTheme = false)
             val selected = selectedPreference == pref
-            if (index > 0) {
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .fillMaxHeight()
-                        .background(dividerColor),
-                )
-            }
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -195,7 +179,7 @@ private fun ThemeSwatchRow(
                     .background(palette.bg, PiWebSharpShape)
                     .then(
                         if (selected) {
-                            Modifier.border(2.dp, activeRingColor, PiWebSharpShape)
+                            Modifier.border(1.5.dp, activeRingColor, PiWebSharpShape)
                         } else {
                             Modifier
                         },

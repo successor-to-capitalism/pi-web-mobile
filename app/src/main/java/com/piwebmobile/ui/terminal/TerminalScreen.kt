@@ -224,17 +224,12 @@ fun TerminalScreen(
                                     onClick = { manager.selectTab(tab.id) },
                                     shape = PiWebSharpShape,
                                     colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = ComposeColor.Black,
+                                        containerColor = ComposeColor(0xFF141414),
                                         labelColor = ComposeColor.White,
                                         selectedContainerColor = ComposeColor.White,
                                         selectedLabelColor = ComposeColor.Black,
                                     ),
-                                    border = FilterChipDefaults.filterChipBorder(
-                                        enabled = true,
-                                        selected = selected,
-                                        borderColor = ComposeColor.White.copy(alpha = 0.4f),
-                                        selectedBorderColor = ComposeColor.White,
-                                    ),
+                                    border = null,
                                     label = {
                                         Text(
                                             text = if (!tab.isRunning && tab.kind == TerminalTabKind.BASH_SHELL) {
@@ -339,7 +334,7 @@ fun TerminalScreen(
                             )
                         }
                     }
-                    HorizontalDivider(color = ComposeColor.White.copy(alpha = 0.25f))
+                    HorizontalDivider(thickness = 0.5.dp, color = ComposeColor.White.copy(alpha = 0.14f))
                 }
             }
 

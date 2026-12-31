@@ -13,6 +13,7 @@ package com.piwebmobile.app
 import android.app.Application
 import android.content.res.Configuration
 import com.piwebmobile.i18n.AppI18n
+import com.piwebmobile.ui.theme.AppThemeHolder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,6 +34,10 @@ class PiWebMobileApp : Application() {
                 runCatching {
                     val settings = container.preferencesStore.currentSettings()
                     AppI18n.setLanguageTag(settings.languageTag)
+                    AppThemeHolder.setPreference(
+                        id = settings.themePreference,
+                        markExplicit = settings.hasExplicitThemePreference,
+                    )
                 }
             }
         }

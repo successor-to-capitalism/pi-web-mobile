@@ -41,6 +41,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.piwebmobile.browser.ActiveWebPrompt
 import com.piwebmobile.browser.WebPromptController
 import com.piwebmobile.i18n.LocalAppStrings
+import com.piwebmobile.ui.theme.PiWebSharpShape
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
 
@@ -193,10 +194,11 @@ private fun WebPromptHost(
         is ActiveWebPrompt.Alert -> {
             AlertDialog(
                 onDismissRequest = { promptController.dismissCurrent() },
+                shape = PiWebSharpShape,
                 title = { Text(activePrompt.prompt.title?.takeIf { it.isNotBlank() } ?: s.promptAlertTitle) },
                 text = { Text(activePrompt.prompt.message.orEmpty()) },
                 confirmButton = {
-                    TextButton(onClick = { promptController.confirmAlert() }) {
+                    TextButton(shape = PiWebSharpShape, onClick = { promptController.confirmAlert() }) {
                         Text(s.ok)
                     }
                 },
@@ -206,15 +208,16 @@ private fun WebPromptHost(
         is ActiveWebPrompt.Confirm -> {
             AlertDialog(
                 onDismissRequest = { promptController.dismissCurrent() },
+                shape = PiWebSharpShape,
                 title = { Text(activePrompt.prompt.title?.takeIf { it.isNotBlank() } ?: s.promptConfirmTitle) },
                 text = { Text(activePrompt.prompt.message.orEmpty()) },
                 confirmButton = {
-                    TextButton(onClick = { promptController.confirmButton(true) }) {
+                    TextButton(shape = PiWebSharpShape, onClick = { promptController.confirmButton(true) }) {
                         Text(s.ok)
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { promptController.confirmButton(false) }) {
+                    TextButton(shape = PiWebSharpShape, onClick = { promptController.confirmButton(false) }) {
                         Text(s.cancel)
                     }
                 },
@@ -227,6 +230,7 @@ private fun WebPromptHost(
             }
             AlertDialog(
                 onDismissRequest = { promptController.dismissCurrent() },
+                shape = PiWebSharpShape,
                 title = { Text(activePrompt.prompt.title?.takeIf { it.isNotBlank() } ?: s.promptInputTitle) },
                 text = {
                     Column {
@@ -240,17 +244,18 @@ private fun WebPromptHost(
                             value = inputText,
                             onValueChange = { inputText = it },
                             singleLine = true,
+                            shape = PiWebSharpShape,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { promptController.confirmText(inputText) }) {
+                    TextButton(shape = PiWebSharpShape, onClick = { promptController.confirmText(inputText) }) {
                         Text(s.ok)
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { promptController.dismissCurrent() }) {
+                    TextButton(shape = PiWebSharpShape, onClick = { promptController.dismissCurrent() }) {
                         Text(s.cancel)
                     }
                 },
@@ -260,15 +265,16 @@ private fun WebPromptHost(
         is ActiveWebPrompt.BeforeUnload -> {
             AlertDialog(
                 onDismissRequest = { promptController.confirmBeforeUnload(false) },
+                shape = PiWebSharpShape,
                 title = { Text(s.beforeUnloadTitle) },
                 text = { Text(s.beforeUnloadMessage) },
                 confirmButton = {
-                    TextButton(onClick = { promptController.confirmBeforeUnload(true) }) {
+                    TextButton(shape = PiWebSharpShape, onClick = { promptController.confirmBeforeUnload(true) }) {
                         Text(s.beforeUnloadLeave)
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { promptController.confirmBeforeUnload(false) }) {
+                    TextButton(shape = PiWebSharpShape, onClick = { promptController.confirmBeforeUnload(false) }) {
                         Text(s.beforeUnloadStay)
                     }
                 },
@@ -288,6 +294,7 @@ private fun WebPromptHost(
 
             AlertDialog(
                 onDismissRequest = { promptController.dismissCurrent() },
+                shape = PiWebSharpShape,
                 title = { Text(activePrompt.prompt.title?.takeIf { it.isNotBlank() } ?: s.promptChoiceTitle) },
                 text = {
                     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -335,6 +342,7 @@ private fun WebPromptHost(
                 confirmButton = {
                     if (isMulti) {
                         TextButton(
+                            shape = PiWebSharpShape,
                             onClick = { promptController.confirmChoice(selectedIds.toTypedArray()) },
                         ) {
                             Text(s.ok)
@@ -342,7 +350,7 @@ private fun WebPromptHost(
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { promptController.dismissCurrent() }) {
+                    TextButton(shape = PiWebSharpShape, onClick = { promptController.dismissCurrent() }) {
                         Text(s.cancel)
                     }
                 },

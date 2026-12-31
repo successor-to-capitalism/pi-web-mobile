@@ -5,8 +5,9 @@
  * - Requests `POST_NOTIFICATIONS` on Android 13+ (non-blocking).
  * - When Rootfs is already installed on cold start, pre-warms [GeckoRuntimeHolder] on the Main thread,
  *   starts [EngineService], and lands directly in [WorkspaceScreen]; otherwise opens [BootWizardScreen].
- * - Observes persisted screen orientation mode and app language (`AppI18n`), providing `LocalAppLocale`,
- *   `LocalAppStrings`, and RTL/LTR `LocalLayoutDirection` to the Compose tree.
+ * - Observes persisted screen orientation mode, app language (`AppI18n`), and theme template
+ *   (`AppThemeHolder`), providing `LocalAppLocale`, `LocalAppStrings`, `LocalPiWebPalette`, and
+ *   RTL/LTR `LocalLayoutDirection` to the Compose tree.
  * - Performs a silent persistent-root risk audit at startup ONLY if the user previously invoked Path B (`su`).
  */
 package com.piwebmobile
@@ -16,6 +17,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -23,15 +25,18 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.ContextCompat
@@ -46,7 +51,9 @@ import com.piwebmobile.engine.EngineStateHolder
 import com.piwebmobile.i18n.AppI18n
 import com.piwebmobile.i18n.LocalAppLocale
 import com.piwebmobile.i18n.LocalAppStrings
+import com.piwebmobile.ui.theme.AppThemeHolder
 import com.piwebmobile.ui.theme.PiWebMobileTheme
+import com.piwebmobile.ui.theme.PiWebPalettes
 import com.piwebmobile.ui.wizard.BootWizardScreen
 import com.piwebmobile.ui.workspace.WorkspaceScreen
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -61,8 +68,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
         )
         hideStatusBarForSeamlessFullscreen()
         requestNotificationPermissionIfNeeded()
@@ -108,6 +115,16 @@ class MainActivity : ComponentActivity() {
                 }
         }
 
+        // Apply persisted theme template immediately & react to setting changes
+        lifecycleScope.launch {
+            container.preferencesStore.settingsFlow
+                .map { it.themePreference to it.hasExplicitThemePreference }
+                .distinctUntilChanged()
+                .collect { (themeId, explicit) ->
+                    AppThemeHolder.setPreference(themeId, markExplicit = explicit)
+                }
+        }
+
         // Silent persistent-root risk check on startup if user previously used Path B one-time su
         // (Path A users never invoke `su` at startup to avoid unexpected Root prompts).
         lifecycleScope.launch {
@@ -120,15 +137,29 @@ class MainActivity : ComponentActivity() {
         setContent {
             val currentLocale by AppI18n.locale.collectAsState()
             val currentStrings by AppI18n.strings.collectAsState()
+            val currentThemePref by AppThemeHolder.preference.collectAsState()
+            val systemDark = isSystemInDarkTheme()
+            val resolvedTokens = PiWebPalettes.tokensFor(currentThemePref, systemDark)
             val layoutDirection = if (currentLocale.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+
+            LaunchedEffect(resolvedTokens.isDark, resolvedTokens.bg) {
+                window.setBackgroundDrawable(ColorDrawable(resolvedTokens.bg.toArgb()))
+                val controller = WindowInsetsControllerCompat(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !resolvedTokens.isDark
+                controller.isAppearanceLightNavigationBars = !resolvedTokens.isDark
+            }
 
             CompositionLocalProvider(
                 LocalAppLocale provides currentLocale,
                 LocalAppStrings provides currentStrings,
                 LocalLayoutDirection provides layoutDirection,
             ) {
-                PiWebMobileTheme {
-                    Surface(modifier = Modifier.fillMaxSize()) {
+                PiWebMobileTheme(themePreference = currentThemePref) {
+                    Surface(
+                        color = resolvedTokens.bg,
+                        contentColor = resolvedTokens.text,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
                         var inWorkspace by rememberSaveable { mutableStateOf(rootfsReadyOnBoot) }
                         if (inWorkspace) {
                             WorkspaceScreen(container = container)

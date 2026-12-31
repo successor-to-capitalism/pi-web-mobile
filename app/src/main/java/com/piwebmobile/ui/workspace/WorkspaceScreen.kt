@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
@@ -71,7 +70,10 @@ import com.piwebmobile.i18n.fmt
 import com.piwebmobile.terminal.TerminalTabKind
 import com.piwebmobile.ui.settings.SettingsScreen
 import com.piwebmobile.ui.terminal.TerminalScreen
+import com.piwebmobile.ui.theme.AppThemeHolder
+import com.piwebmobile.ui.theme.AppThemePreference
 import com.piwebmobile.ui.theme.PiWebPalette
+import com.piwebmobile.ui.theme.PiWebSharpShape
 import kotlinx.coroutines.launch
 
 enum class WorkspaceSection {
@@ -137,6 +139,20 @@ fun WorkspaceScreen(
         val reload = lastSyncedLocale != null && lastSyncedLocale != currentLocale
         lastSyncedLocale = currentLocale
         container.webTabManager.setWebLocale(currentLocale, reloadIfChanged = reload)
+    }
+
+    // Keep Pi-Web's `pi-theme` bidirectionally synced with the app's selected theme template
+    val currentThemePref by AppThemeHolder.preference.collectAsState()
+    var lastSyncedTheme by remember { mutableStateOf<AppThemePreference?>(null) }
+    LaunchedEffect(currentThemePref, appSettings?.hasExplicitThemePreference) {
+        val settingsLoaded = appSettings ?: return@LaunchedEffect
+        val reload = lastSyncedTheme != null && lastSyncedTheme != currentThemePref
+        lastSyncedTheme = currentThemePref
+        container.webTabManager.setWebTheme(
+            themeId = currentThemePref.id,
+            explicit = settingsLoaded.hasExplicitThemePreference || AppThemeHolder.hasExplicitPreference(),
+            reloadIfChanged = reload,
+        )
     }
 
     // Fall back from SPLIT when rotating back to narrow portrait screen
@@ -248,6 +264,7 @@ fun WorkspaceScreen(
                             modifier = Modifier.weight(1f),
                         )
                         OutlinedButton(
+                            shape = PiWebSharpShape,
                             onClick = {
                                 openKeepAliveDirectly = true
                                 currentSection = WorkspaceSection.SETTINGS
@@ -313,10 +330,14 @@ fun WorkspaceScreen(
                                 color = PiWebPalette.TextMuted,
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { EngineService.restart(context) }) {
+                                OutlinedButton(
+                                    shape = PiWebSharpShape,
+                                    onClick = { EngineService.restart(context) },
+                                ) {
                                     Text(s.restartEngine)
                                 }
                                 Button(
+                                    shape = PiWebSharpShape,
                                     enabled = engineStatus.phase == EnginePhase.RUNNING,
                                     onClick = {
                                         scope.launch {
@@ -334,7 +355,7 @@ fun WorkspaceScreen(
                                 Surface(
                                     color = PiWebPalette.BgPanel,
                                     border = BorderStroke(1.dp, PiWebPalette.Border),
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = PiWebSharpShape,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Text(
@@ -388,11 +409,11 @@ fun WorkspaceScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .width(3.dp)
+                                        .width(2.dp)
                                         .height(40.dp)
                                         .background(
                                             color = PiWebPalette.BorderStrong,
-                                            shape = RoundedCornerShape(2.dp),
+                                            shape = PiWebSharpShape,
                                         ),
                                 )
                             }
@@ -563,11 +584,11 @@ private fun EngineWakeupBanner(
                         )
                     }
                     if (authState is WebAuthState.Failed) {
-                        OutlinedButton(onClick = onRetryAuth) {
+                        OutlinedButton(shape = PiWebSharpShape, onClick = onRetryAuth) {
                             Text(s.retry)
                         }
                     } else if (enginePhase == EnginePhase.STOPPED || enginePhase == EnginePhase.ERROR) {
-                        Button(onClick = onStartEngine) {
+                        Button(shape = PiWebSharpShape, onClick = onStartEngine) {
                             Text(s.start)
                         }
                     }

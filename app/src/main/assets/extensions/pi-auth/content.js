@@ -21,10 +21,38 @@ if (window.location.origin === "http://127.0.0.1:30141") {
   const VIEW_STATE_THROTTLE_MS = 450;
   const MAX_EXPANDED_KEYS = 60;
   const RESTORE_HARD_DEADLINE_MS = 4500;
+  const THEME_STORAGE_KEY = "pi-theme";
+  const VALID_THEME_IDS = new Set([
+    "auto",
+    "light",
+    "mist",
+    "lilac",
+    "sand",
+    "rose",
+    "dark",
+    "pine",
+    "dusk",
+    "ember",
+    "slate",
+    "contrast-light",
+    "contrast-dark",
+    "zenburn"
+  ]);
+  const DARK_THEME_IDS = new Set([
+    "dark",
+    "pine",
+    "dusk",
+    "ember",
+    "slate",
+    "contrast-dark",
+    "zenburn"
+  ]);
 
   let lastSentKey = null;
   let scheduledTimer = null;
   let lastObservedHref = window.location.href;
+  let lastObservedThemePref = null;
+  let themeReloadTimer = null;
 
   let lastViewStateDigest = null;
   let viewStateTimer = null;
@@ -475,6 +503,158 @@ if (window.location.origin === "http://127.0.0.1:30141") {
     pollTimer = window.setTimeout(step, 80);
   }
 
+  // ---------------------------------------------------------------------------
+  // Bidirectional Theme Sync (`pi-theme` <-> Android Host)
+  // ---------------------------------------------------------------------------
+
+  function readStoredWebTheme() {
+    try {
+      const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
+      if (raw && VALID_THEME_IDS.has(raw)) {
+        return raw;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function resolveEffectiveTheme(pref) {
+    if (pref && pref !== "auto" && VALID_THEME_IDS.has(pref)) {
+      return pref;
+    }
+    try {
+      return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+        ? "dark"
+        : "light";
+    } catch (_) {
+      return "light";
+    }
+  }
+
+  function applyDomThemeImmediately(pref) {
+    const resolved = resolveEffectiveTheme(pref);
+    const root = document.documentElement;
+    if (!root) return;
+    if (root.dataset.theme !== resolved) {
+      root.classList.add("theme-switching");
+      root.dataset.theme = resolved;
+      root.classList.toggle("dark", DARK_THEME_IDS.has(resolved));
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => root.classList.remove("theme-switching"));
+      });
+    } else {
+      root.classList.toggle("dark", DARK_THEME_IDS.has(resolved));
+    }
+    try {
+      const panelColor = window.getComputedStyle(root).getPropertyValue("--bg-panel").trim();
+      if (panelColor) {
+        document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
+          meta.content = panelColor;
+        });
+      }
+    } catch (_) {}
+  }
+
+  function reportWebThemeToHost(pref) {
+    if (!pref || !VALID_THEME_IDS.has(pref)) return;
+    try {
+      browser.runtime.sendNativeMessage(TAB_BRIDGE_APP, {
+        type: "webThemeChanged",
+        theme: pref
+      }).catch(() => {});
+    } catch (_) {}
+  }
+
+  function checkWebThemeChange() {
+    const stored = readStoredWebTheme();
+    if (!stored) return;
+    if (lastObservedThemePref === null) {
+      lastObservedThemePref = stored;
+      return;
+    }
+    if (stored !== lastObservedThemePref) {
+      lastObservedThemePref = stored;
+      reportWebThemeToHost(stored);
+    }
+  }
+
+  function applyHostTheme(themeId, shouldReload, preferWebIfUnset) {
+    const normalized = VALID_THEME_IDS.has(themeId) ? themeId : "auto";
+    const existingStored = readStoredWebTheme();
+
+    // First-time upgrade path: if host has never explicitly chosen a theme yet,
+    // adopt the user's existing Pi-Web localStorage theme instead of overwriting it.
+    if (preferWebIfUnset && existingStored) {
+      lastObservedThemePref = existingStored;
+      if (existingStored !== normalized) {
+        reportWebThemeToHost(existingStored);
+      }
+      return;
+    }
+
+    const prevEffective = existingStored || "auto";
+    lastObservedThemePref = normalized;
+
+    if (prevEffective === normalized) {
+      applyDomThemeImmediately(normalized);
+      return;
+    }
+
+    // If Pi-Web's own Settings > Appearance radio group is currently mounted,
+    // clicking the radio updates React's useTheme() store natively without a reload.
+    const radio = document.querySelector(
+      `input[type="radio"][name="theme"][value="${normalized}"]`
+    );
+    if (radio && !radio.checked) {
+      try {
+        radio.click();
+        return;
+      } catch (_) {}
+    }
+
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, normalized);
+    } catch (_) {}
+    applyDomThemeImmediately(normalized);
+
+    // Debounced reload keeps React's module-level useTheme() & useTerminalTheme()
+    // 100% in sync if the user taps multiple swatches rapidly in Android Settings.
+    if (shouldReload) {
+      if (themeReloadTimer !== null) {
+        window.clearTimeout(themeReloadTimer);
+      }
+      themeReloadTimer = window.setTimeout(() => {
+        themeReloadTimer = null;
+        window.location.reload();
+      }, 450);
+    }
+  }
+
+  const themeAttrObserver = new MutationObserver(() => {
+    // useTheme.ts calls applyDomTheme() one line before localStorage.setItem(),
+    // so read on the next macrotask after localStorage has been committed.
+    window.setTimeout(checkWebThemeChange, 0);
+  });
+
+  if (document.documentElement) {
+    themeAttrObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme", "class"]
+    });
+  }
+
+  document.addEventListener("change", (event) => {
+    const target = event && event.target;
+    if (target && target.name === "theme") {
+      window.setTimeout(checkWebThemeChange, 0);
+    }
+  }, true);
+
+  window.addEventListener("storage", (event) => {
+    if (!event || event.key === THEME_STORAGE_KEY) {
+      checkWebThemeChange();
+    }
+  });
+
   // Listen for Pi-Web's official session-row context menu event without canceling it
   window.addEventListener("pi-web:session-row-contextmenu", (event) => {
     const detail = event && event.detail;
@@ -548,9 +728,10 @@ if (window.location.origin === "http://127.0.0.1:30141") {
       scheduleReport();
       scheduleViewStateCapture();
     }
+    checkWebThemeChange();
   }, 1000);
 
-  // Persistent native bridge port for real-time host -> content zoom & restoration commands
+  // Persistent native bridge port for real-time host -> content zoom, locale, theme & restoration commands
   let bridgePort = null;
   function connectTabBridgePort() {
     try {
@@ -569,6 +750,8 @@ if (window.location.origin === "http://127.0.0.1:30141") {
               }
             }
           } catch (_) {}
+        } else if (msg.type === "setWebTheme" && typeof msg.theme === "string" && msg.theme) {
+          applyHostTheme(msg.theme, Boolean(msg.reload), Boolean(msg.preferWebIfUnset));
         } else if (msg.type === "restoreTabViewState" && msg.state) {
           startOneShotRestoration(msg.state);
         }

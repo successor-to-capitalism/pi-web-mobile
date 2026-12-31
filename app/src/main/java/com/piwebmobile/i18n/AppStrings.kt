@@ -10,6 +10,24 @@ interface AppStrings {
     val languageFollowSystem: String
     val languageCurrentSystemFmt: String
 
+    // Theme template selector (aligned with upstream agegr/pi-web)
+    val themeCardTitle: String
+    val themeCardDesc: String
+    val themeSystem: String
+    val themeLight: String
+    val themeMist: String
+    val themeLilac: String
+    val themeSand: String
+    val themeRose: String
+    val themeDark: String
+    val themePine: String
+    val themeDusk: String
+    val themeEmber: String
+    val themeSlate: String
+    val themeContrastLight: String
+    val themeContrastDark: String
+    val themeZenburn: String
+
     // Common actions
     val ok: String
     val cancel: String

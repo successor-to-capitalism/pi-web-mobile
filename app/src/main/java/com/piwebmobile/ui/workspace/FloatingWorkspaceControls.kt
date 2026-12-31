@@ -48,8 +48,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -84,7 +82,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -109,6 +106,7 @@ import com.piwebmobile.data.MAX_FLOATING_CONTROLS_RATIO
 import com.piwebmobile.i18n.LocalAppStrings
 import com.piwebmobile.i18n.fmt
 import com.piwebmobile.ui.theme.PiWebPalette
+import com.piwebmobile.ui.theme.PiWebSharpShape
 import kotlinx.coroutines.delay
 
 private const val HIDE_CONTROLS_DURATION_MS = 15_000L
@@ -312,7 +310,7 @@ fun FloatingWorkspaceControlsOverlay(
                         //    - No visual cue before 8s; at 8s lights up outer border + vibrates once,
                         //      then unlocks vertical-only drag within `[0, 1/3]` distributable ratio.
                         Surface(
-                            shape = RoundedCornerShape(22.dp),
+                            shape = PiWebSharpShape,
                             color = Color.Transparent,
                             border = if (isDragging) {
                                 BorderStroke(2.dp, PiWebPalette.Accent)
@@ -404,8 +402,8 @@ fun FloatingWorkspaceControlsOverlay(
                                 },
                         ) {
                             Row(
-                                modifier = Modifier.padding(if (isDragging) 3.dp else 0.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(if (isDragging) 2.dp else 0.dp),
+                                horizontalArrangement = Arrangement.spacedBy(0.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 val strings = LocalAppStrings.current
@@ -475,11 +473,11 @@ private fun FloatingPillTrigger(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(19.dp),
+        shape = PiWebSharpShape,
         color = if (active) PiWebPalette.AccentSoft else PiWebPalette.Bg.copy(alpha = 0.96f),
         border = BorderStroke(
             width = 1.dp,
-            color = if (active) PiWebPalette.Accent.copy(alpha = 0.45f) else PiWebPalette.BorderStrong,
+            color = if (active) PiWebPalette.Accent else PiWebPalette.BorderStrong,
         ),
         shadowElevation = 0.dp,
         modifier = Modifier.height(38.dp),
@@ -502,11 +500,11 @@ private fun FloatingSquareTrigger(
 ) {
     Surface(
         onClick = onClick,
-        shape = CircleShape,
+        shape = PiWebSharpShape,
         color = if (active) PiWebPalette.AccentSoft else PiWebPalette.Bg.copy(alpha = 0.96f),
         border = BorderStroke(
             width = 1.dp,
-            color = if (active) PiWebPalette.Accent.copy(alpha = 0.45f) else PiWebPalette.BorderStrong,
+            color = if (active) PiWebPalette.Accent else PiWebPalette.BorderStrong,
         ),
         shadowElevation = 0.dp,
         modifier = Modifier.size(38.dp),
@@ -530,7 +528,7 @@ private fun ActionsVerticalColumn(
 ) {
     val s = LocalAppStrings.current
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = PiWebSharpShape,
         color = PiWebPalette.Bg,
         border = BorderStroke(1.dp, PiWebPalette.Border),
         shadowElevation = 0.dp,
@@ -540,11 +538,11 @@ private fun ActionsVerticalColumn(
     ) {
         Column(
             modifier = Modifier
-                .verticalScroll(rememberScrollState())
-                .padding(vertical = 5.dp, horizontal = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             MenuDragHintHeader()
+            HorizontalDivider(thickness = 1.dp, color = PiWebPalette.Border)
             CompactActionRow(
                 icon = Icons.Default.Language,
                 label = "Pi-Web",
@@ -573,7 +571,7 @@ private fun ActionsVerticalColumn(
             )
 
             HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                thickness = 1.dp,
                 color = PiWebPalette.Border,
             )
 
@@ -618,10 +616,9 @@ private fun CompactActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(9.dp))
             .background(bgColor)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -653,7 +650,7 @@ private fun SessionTabsMenu(
 ) {
     val s = LocalAppStrings.current
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = PiWebSharpShape,
         color = PiWebPalette.Bg,
         border = BorderStroke(1.dp, PiWebPalette.Border),
         shadowElevation = 0.dp,
@@ -663,11 +660,11 @@ private fun SessionTabsMenu(
     ) {
         Column(
             modifier = Modifier
-                .verticalScroll(rememberScrollState())
-                .padding(vertical = 5.dp, horizontal = 5.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             MenuDragHintHeader()
+            HorizontalDivider(thickness = 1.dp, color = PiWebPalette.Border)
             if (tabs.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -682,12 +679,14 @@ private fun SessionTabsMenu(
                     )
                 }
             } else {
-                tabs.forEach { tab ->
+                tabs.forEachIndexed { idx, tab ->
+                    if (idx > 0) {
+                        HorizontalDivider(thickness = 1.dp, color = PiWebPalette.Border)
+                    }
                     val selected = tab.id == activeTabId
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(9.dp))
                             .background(if (selected) PiWebPalette.AccentSoft else Color.Transparent)
                             .clickable { onSelectTab(tab.id) }
                             .padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
@@ -696,9 +695,9 @@ private fun SessionTabsMenu(
                         Box(
                             modifier = Modifier
                                 .size(6.dp)
-                                .clip(CircleShape)
                                 .background(
                                     if (selected) PiWebPalette.Accent else PiWebPalette.BorderStrong,
+                                    PiWebSharpShape,
                                 ),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -752,7 +751,8 @@ private fun MenuDragHintHeader() {
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 10.dp, end = 10.dp, top = 1.dp, bottom = 2.dp),
+            .background(PiWebPalette.BgPanel)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
     )
 }
 
@@ -772,6 +772,7 @@ private fun RenameTabDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = PiWebSharpShape,
         containerColor = PiWebPalette.Bg,
         title = {
             Text(
@@ -793,6 +794,7 @@ private fun RenameTabDialog(
                         }
                     },
                     singleLine = true,
+                    shape = PiWebSharpShape,
                     placeholder = {
                         Text(
                             text = s.renameTabPlaceholder,
@@ -817,18 +819,18 @@ private fun RenameTabDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(input) }) {
+            TextButton(shape = PiWebSharpShape, onClick = { onConfirm(input) }) {
                 Text(s.save)
             }
         },
         dismissButton = {
             Row {
                 if (input.isNotEmpty()) {
-                    TextButton(onClick = { input = "" }) {
+                    TextButton(shape = PiWebSharpShape, onClick = { input = "" }) {
                         Text(s.clear, color = PiWebPalette.TextMuted)
                     }
                 }
-                TextButton(onClick = onDismiss) {
+                TextButton(shape = PiWebSharpShape, onClick = onDismiss) {
                     Text(s.cancel, color = PiWebPalette.TextMuted)
                 }
             }

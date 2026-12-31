@@ -1,9 +1,9 @@
 /**
  * First-launch initialization wizard and engine diagnostic console.
  *
- * Includes language selection, checks ARM64 ABI and free space, downloads/imports Rootfs
- * (supporting `.tar.xz`/`.tar.gz`/`.tar`), displays Basic Auth status, and provides
- * selectable/copyable logs and errors.
+ * Uses sharp 90-degree corners and edge-to-edge hairline-divided sections without outer card gaps.
+ * Includes language selection, ARM64 ABI & free space check, online/local Rootfs import
+ * (`.tar.zst`/`.tar.xz`/`.tar.gz`/`.tar`), Basic Auth status, and copyable logs.
  */
 package com.piwebmobile.ui.wizard
 
@@ -15,6 +15,7 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,7 +29,6 @@ import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -59,9 +59,10 @@ import com.piwebmobile.i18n.LANGUAGE_TAG_AUTO
 import com.piwebmobile.i18n.LocalAppStrings
 import com.piwebmobile.i18n.fmt
 import com.piwebmobile.ui.common.LanguageSelectorCard
+import com.piwebmobile.ui.theme.PiWebPageHeader
 import com.piwebmobile.ui.theme.PiWebPalette
-import com.piwebmobile.ui.theme.piWebCardBorder
-import com.piwebmobile.ui.theme.piWebCardColors
+import com.piwebmobile.ui.theme.PiWebSection
+import com.piwebmobile.ui.theme.PiWebSharpShape
 import kotlinx.coroutines.launch
 
 @Composable
@@ -94,10 +95,6 @@ fun BootWizardScreen(
         installState is RootfsInstallState.Verifying ||
         installState is RootfsInstallState.Extracting
 
-    // Removed: Automatic GeckoRuntime pre-warm during Extraction phase
-    // GeckoRuntime is now lazily initialized upon entering the workspace or starting engine,
-    // avoiding resource contention during Rootfs extraction.
-
     fun copyText(label: String, text: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText(label, text))
@@ -123,46 +120,42 @@ fun BootWizardScreen(
     }
 
     Scaffold(containerColor = PiWebPalette.Bg) { innerPadding ->
-        SelectionContainer {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(16.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = s.wizardTitle,
-                    style = MaterialTheme.typography.headlineSmall,
-                )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .background(PiWebPalette.Bg),
+        ) {
+            PiWebPageHeader(title = s.wizardTitle)
 
-                // 0. Language Selector Card
-                LanguageSelectorCard(
-                    selectedLanguageTag = settings?.languageTag ?: LANGUAGE_TAG_AUTO,
-                    onSelectLanguageTag = { tag ->
-                        AppI18n.setLanguageTag(tag)
-                        scope.launch {
-                            container.preferencesStore.setLanguageTag(tag)
-                        }
-                    },
-                )
-
-                // 1. Environment Check Card
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = piWebCardColors(),
-                    border = piWebCardBorder(),
+            SelectionContainer(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(s.wizardStep1Title, style = MaterialTheme.typography.titleMedium)
+                    // 0. Language Selector Section
+                    LanguageSelectorCard(
+                        selectedLanguageTag = settings?.languageTag ?: LANGUAGE_TAG_AUTO,
+                        onSelectLanguageTag = { tag ->
+                            AppI18n.setLanguageTag(tag)
+                            scope.launch {
+                                container.preferencesStore.setLanguageTag(tag)
+                            }
+                        },
+                    )
+
+                    // 1. Environment Check Section
+                    PiWebSection(contentSpacing = 6.dp) {
+                        Text(s.wizardStep1Title, style = MaterialTheme.typography.titleMedium, color = PiWebPalette.Text)
                         val archStatus = if (isArm64) {
                             "arm64-v8a (OK)"
                         } else {
                             fmt(s.wizardArchUnsupportedFmt, "abis" to Build.SUPPORTED_ABIS.joinToString())
                         }
-                        Text(fmt(s.wizardArchSupportFmt, "status" to archStatus))
-                        Text(fmt(s.wizardFreeSpaceFmt, "gb" to "%.2f".format(freeGb)))
+                        Text(fmt(s.wizardArchSupportFmt, "status" to archStatus), color = PiWebPalette.Text)
+                        Text(fmt(s.wizardFreeSpaceFmt, "gb" to "%.2f".format(freeGb)), color = PiWebPalette.Text)
                         val rootfsStatus = if (isInstalled) {
                             fmt(
                                 s.wizardRootfsInstalledFmt,
@@ -171,21 +164,18 @@ fun BootWizardScreen(
                         } else {
                             s.wizardRootfsNotInstalled
                         }
-                        Text(fmt(s.wizardRootfsStatusFmt, "status" to rootfsStatus))
+                        Text(fmt(s.wizardRootfsStatusFmt, "status" to rootfsStatus), color = PiWebPalette.Text)
                         if (settings?.rootfsMeta?.nodeVersion?.isNotEmpty() == true) {
-                            Text("Node: ${settings?.rootfsMeta?.nodeVersion} · pi-web: ${settings?.rootfsMeta?.piWebVersion}")
+                            Text(
+                                text = "Node: ${settings?.rootfsMeta?.nodeVersion} · pi-web: ${settings?.rootfsMeta?.piWebVersion}",
+                                color = PiWebPalette.TextMuted,
+                            )
                         }
                     }
-                }
 
-                // 2. Rootfs Acquisition Card
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = piWebCardColors(),
-                    border = piWebCardBorder(),
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(s.wizardStep2Title, style = MaterialTheme.typography.titleMedium)
+                    // 2. Rootfs Acquisition Section
+                    PiWebSection {
+                        Text(s.wizardStep2Title, style = MaterialTheme.typography.titleMedium, color = PiWebPalette.Text)
                         DisableSelection {
                             OutlinedTextField(
                                 value = manifestUrlInput,
@@ -193,6 +183,7 @@ fun BootWizardScreen(
                                 label = { Text(s.wizardManifestUrlLabel) },
                                 placeholder = { Text("https://github.com/<owner>/<repo>/releases/latest/download/manifest.json") },
                                 singleLine = true,
+                                shape = PiWebSharpShape,
                                 enabled = !isBusy,
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -200,10 +191,11 @@ fun BootWizardScreen(
                         Text(
                             text = s.wizardArchiveFormatHint,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = PiWebPalette.TextMuted,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
+                                shape = PiWebSharpShape,
                                 onClick = {
                                     scope.launch {
                                         runCatching {
@@ -222,6 +214,7 @@ fun BootWizardScreen(
                                 Text(if (isInstalled) s.wizardUpdateRootfsOnline else s.wizardDownloadAndInstall)
                             }
                             OutlinedButton(
+                                shape = PiWebSharpShape,
                                 onClick = { safPicker.launch(arrayOf("*/*")) },
                                 enabled = !isBusy && isArm64,
                             ) {
@@ -234,30 +227,26 @@ fun BootWizardScreen(
                             onCopyError = { errText -> copyText("Rootfs Error", errText) },
                         )
                     }
-                }
 
-                // 3. Engine & Auth Verification Card
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = piWebCardColors(PiWebPalette.BgSubtle),
-                    border = piWebCardBorder(),
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(s.wizardStep3Title, style = MaterialTheme.typography.titleMedium)
+                    // 3. Engine & Auth Verification Section
+                    PiWebSection(containerColor = PiWebPalette.BgSubtle, contentSpacing = 8.dp) {
+                        Text(s.wizardStep3Title, style = MaterialTheme.typography.titleMedium, color = PiWebPalette.Text)
                         Text(
-                            fmt(
+                            text = fmt(
                                 s.wizardEnginePhaseFmt,
                                 "phase" to engineStatus.phase,
                                 "detail" to engineStatus.detail,
                             ),
+                            color = PiWebPalette.Text,
                         )
                         Text(
-                            fmt(
+                            text = fmt(
                                 s.wizardEngineMetricsFmt,
                                 "pid" to (engineStatus.pid ?: "-"),
                                 "mem" to (engineStatus.memoryMb?.let { "$it MB" } ?: "-"),
                                 "restarts" to engineStatus.restartCount,
                             ),
+                            color = PiWebPalette.TextMuted,
                         )
                         val probeLabel = if (engineStatus.lastAuthProbeOk) s.wizardProbeOk else s.wizardProbeNotReady
                         val rejectLabel = when (engineStatus.unauthenticatedRejectedOk) {
@@ -266,32 +255,37 @@ fun BootWizardScreen(
                             null -> s.wizardUnauthPending
                         }
                         Text(
-                            fmt(
+                            text = fmt(
                                 s.wizardAuthStatusFmt,
                                 "probe" to probeLabel,
                                 "reject" to rejectLabel,
                             ),
+                            color = PiWebPalette.TextMuted,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Button(
+                                shape = PiWebSharpShape,
                                 onClick = { EngineService.start(context) },
                                 enabled = isInstalled && !isBusy,
                             ) {
                                 Text(s.wizardStartEngine)
                             }
                             OutlinedButton(
+                                shape = PiWebSharpShape,
                                 onClick = { EngineService.restart(context) },
                                 enabled = isInstalled && !isBusy,
                             ) {
                                 Text(s.restart)
                             }
                             OutlinedButton(
+                                shape = PiWebSharpShape,
                                 onClick = { EngineService.stop(context) },
                                 enabled = engineStatus.phase != EnginePhase.STOPPED,
                             ) {
                                 Text(s.stop)
                             }
                             OutlinedButton(
+                                shape = PiWebSharpShape,
                                 onClick = { EngineService.probeNow(context) },
                                 enabled = engineStatus.phase == EnginePhase.RUNNING,
                             ) {
@@ -300,6 +294,7 @@ fun BootWizardScreen(
                         }
                         if (engineStatus.phase == EnginePhase.RUNNING) {
                             Button(
+                                shape = PiWebSharpShape,
                                 onClick = onReadyContinue,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
@@ -307,15 +302,9 @@ fun BootWizardScreen(
                             }
                         }
                     }
-                }
 
-                // 4. Recent Engine Logs
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = piWebCardColors(),
-                    border = piWebCardBorder(),
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // 4. Recent Engine Logs
+                    PiWebSection(showBottomDivider = false, contentSpacing = 6.dp) {
                         val displayLogs = if (recentLogs.isEmpty()) {
                             s.wizardNoLogs
                         } else {
@@ -329,24 +318,27 @@ fun BootWizardScreen(
                             Text(
                                 text = s.wizardEngineLogsTitle,
                                 style = MaterialTheme.typography.titleMedium,
+                                color = PiWebPalette.Text,
                                 modifier = Modifier.weight(1f),
                             )
                             TextButton(
+                                shape = PiWebSharpShape,
                                 onClick = { copyText("Engine Logs", displayLogs) },
                                 enabled = recentLogs.isNotEmpty(),
                             ) {
                                 Text(s.wizardCopyLogs)
                             }
                         }
-                        HorizontalDivider()
+                        HorizontalDivider(thickness = 1.dp, color = PiWebPalette.Border)
                         Text(
                             text = displayLogs,
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = PiWebPalette.TextMuted,
                         )
                     }
-                }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
             }
         }
     }
@@ -426,7 +418,7 @@ private fun InstallProgressSection(
                     text = fmt(s.wizardInstallFailedFmt, "message" to state.message),
                     color = MaterialTheme.colorScheme.error,
                 )
-                TextButton(onClick = { onCopyError(state.message) }) {
+                TextButton(shape = PiWebSharpShape, onClick = { onCopyError(state.message) }) {
                     Text(s.wizardCopyError)
                 }
             }

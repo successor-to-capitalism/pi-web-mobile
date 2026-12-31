@@ -1,9 +1,11 @@
 /**
  * Settings & Private Workspace File Bridge screen.
  *
- * Houses language switcher, Keep-Alive Center entry, SAF `/workspace` import/export & deletion,
- * `~/.pi/agent` backup/restore, screen orientation lock, CSS web zoom, container HTTP/HTTPS
- * proxy settings, `@agegr/pi-web@latest` upgrade, and atomic Rootfs updates.
+ * Uses a sharp-cornered, zero-gap, hairline-divided layout aligned with upstream `agegr/pi-web`.
+ * Houses Keep-Alive Center entry, Appearance theme templates (14 upstream palettes with two-way
+ * sync), Language switcher, Screen Orientation lock, CSS Web Zoom, SAF `/workspace` file bridge,
+ * `~/.pi/agent` backup/restore, container HTTP/HTTPS proxy settings, `@agegr/pi-web@latest`
+ * upgrade, and atomic Rootfs updates.
  */
 package com.piwebmobile.ui.settings
 
@@ -11,20 +13,22 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.DisableSelection
@@ -40,8 +44,6 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -51,7 +53,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -65,8 +66,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -92,9 +91,12 @@ import com.piwebmobile.i18n.LocalAppStrings
 import com.piwebmobile.i18n.fmt
 import com.piwebmobile.storage.WorkspaceEntryInfo
 import com.piwebmobile.ui.common.LanguageSelectorCard
+import com.piwebmobile.ui.common.ThemeSelectorSection
+import com.piwebmobile.ui.theme.AppThemeHolder
+import com.piwebmobile.ui.theme.PiWebPageHeader
 import com.piwebmobile.ui.theme.PiWebPalette
-import com.piwebmobile.ui.theme.piWebCardBorder
-import com.piwebmobile.ui.theme.piWebCardColors
+import com.piwebmobile.ui.theme.PiWebSection
+import com.piwebmobile.ui.theme.PiWebSharpShape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -124,6 +126,7 @@ fun SettingsScreen(
     val s = LocalAppStrings.current
     val scope = rememberCoroutineScope()
     val settings by container.preferencesStore.settingsFlow.collectAsState(initial = null)
+    val currentThemePref by AppThemeHolder.preference.collectAsState()
     val engineStatus by EngineStateHolder.status.collectAsState()
     val installState by container.rootfsManager.state.collectAsState()
     val rootAudit by container.keepAliveHelper.rootAudit.collectAsState()
@@ -370,45 +373,57 @@ fun SettingsScreen(
         installState is RootfsInstallState.Extracting
     val isAnyBusy = busyMessage != null || isRootfsBusy
 
-    SelectionContainer {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(s.settingsTitle, style = MaterialTheme.typography.headlineSmall)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(PiWebPalette.Bg),
+    ) {
+        PiWebPageHeader(title = s.settingsTitle)
 
-            if (busyMessage != null) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = piWebCardColors(PiWebPalette.BgPanel),
-                    border = piWebCardBorder(),
-                ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(busyMessage!!, style = MaterialTheme.typography.bodyMedium)
+        SelectionContainer(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                if (busyMessage != null) {
+                    PiWebSection(containerColor = PiWebPalette.BgPanel, contentSpacing = 6.dp) {
+                        Text(busyMessage!!, style = MaterialTheme.typography.bodyMedium, color = PiWebPalette.Text)
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
                 }
-            }
 
-            // 1. Keep-Alive Center Entry Card (with persistent Root risk alert)
-            val hasRootRisk = rootAudit.state == RootAuditState.PERSISTENT_ROOT_DETECTED
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
+                // 1. Appearance / Theme Template Selector (14 upstream palettes + two-way sync)
+                ThemeSelectorSection(
+                    selectedPreference = currentThemePref,
+                    onSelectPreference = { pref ->
+                        AppThemeHolder.setPreference(pref.id, markExplicit = true)
+                        scope.launch {
+                            container.preferencesStore.setThemePreference(pref.id)
+                        }
+                    },
+                )
+
+                // 2. Language Selector (aligned with upstream Pi-Web 7 locales + Follow System)
+                LanguageSelectorCard(
+                    selectedLanguageTag = settings?.languageTag ?: LANGUAGE_TAG_AUTO,
+                    onSelectLanguageTag = { tag ->
+                        AppI18n.setLanguageTag(tag)
+                        scope.launch {
+                            container.preferencesStore.setLanguageTag(tag)
+                        }
+                    },
+                )
+
+                // 3. Keep-Alive Center Entry Section (with persistent Root risk alert)
+                val hasRootRisk = rootAudit.state == RootAuditState.PERSISTENT_ROOT_DETECTED
+                PiWebSection(
                     containerColor = if (hasRootRisk) PiWebPalette.DangerBg else PiWebPalette.Bg,
-                    contentColor = if (hasRootRisk) PiWebPalette.Danger else PiWebPalette.Text,
-                ),
-                border = piWebCardBorder(
-                    if (hasRootRisk) PiWebPalette.DangerBorder else PiWebPalette.Border,
-                ),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    dividerColor = if (hasRootRisk) PiWebPalette.DangerBorder else PiWebPalette.Border,
+                    contentSpacing = 8.dp,
                 ) {
+                    val sectionFg = if (hasRootRisk) PiWebPalette.Danger else PiWebPalette.Text
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -416,354 +431,134 @@ fun SettingsScreen(
                         Icon(
                             imageVector = if (hasRootRisk) Icons.Default.Warning else Icons.Default.Security,
                             contentDescription = null,
+                            tint = sectionFg,
                         )
                         Text(
                             text = if (hasRootRisk) s.settingsKeepAliveRiskTitle else s.settingsKeepAliveTitle,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
+                            color = sectionFg,
                         )
                     }
                     Text(
                         text = if (hasRootRisk) rootAudit.detail else s.settingsKeepAliveDesc,
                         style = MaterialTheme.typography.bodySmall,
+                        color = if (hasRootRisk) PiWebPalette.Danger else PiWebPalette.TextMuted,
                     )
-                    Button(onClick = { showKeepAliveCenter = true }) {
+                    Button(
+                        shape = PiWebSharpShape,
+                        onClick = { showKeepAliveCenter = true },
+                    ) {
                         Text(if (hasRootRisk) s.settingsKeepAliveFixRiskBtn else s.settingsKeepAliveOpenBtn)
                     }
                 }
-            }
 
-            // 2. Private Workspace File Bridge (Zero MANAGE_EXTERNAL_STORAGE)
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = piWebCardColors(),
-                border = piWebCardBorder(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(s.settingsWorkspaceTitle, style = MaterialTheme.typography.titleMedium)
-                        IconButton(onClick = { refreshWorkspaceEntries() }) {
-                            Icon(Icons.Default.Refresh, contentDescription = s.cdRefreshWorkspace)
-                        }
-                    }
-                    Text(
-                        text = s.settingsWorkspaceDesc,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Button(
-                            onClick = { importFilesLauncher.launch(arrayOf("*/*")) },
-                            enabled = !isAnyBusy,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(s.settingsImportFiles, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        OutlinedButton(
-                            onClick = { importArchiveLauncher.launch(arrayOf("*/*")) },
-                            enabled = !isAnyBusy,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(s.settingsImportArchive, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        OutlinedButton(
-                            onClick = { importFolderLauncher.launch(null) },
-                            enabled = !isAnyBusy,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(s.settingsImportFolder, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-
-                    HorizontalDivider()
-
-                    if (entries.isEmpty()) {
-                        Text(
-                            text = s.settingsWorkspaceEmpty,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        entries.forEach { entry ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(
-                                    imageVector = if (entry.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile,
-                                    contentDescription = null,
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = entry.name,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                    )
-                                    Text(
-                                        text = "${if (entry.isDirectory) s.settingsEntryDirectory else s.settingsEntryFile} · ${formatBytes(entry.sizeBytes)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                TextButton(
-                                    enabled = !isAnyBusy,
-                                    onClick = {
-                                        pendingExportEntry = entry.name
-                                        pendingExportFormat = ExportFormat.ZIP
-                                        exportZipLauncher.launch("${entry.name}.zip")
-                                    },
-                                ) {
-                                    Text("ZIP")
-                                }
-                                TextButton(
-                                    enabled = !isAnyBusy,
-                                    onClick = {
-                                        pendingExportEntry = entry.name
-                                        pendingExportFormat = ExportFormat.TAR_GZ
-                                        exportTarGzLauncher.launch("${entry.name}.tar.gz")
-                                    },
-                                ) {
-                                    Text("TGZ")
-                                }
-                                if (!entry.isDirectory) {
-                                    IconButton(
-                                        enabled = !isAnyBusy,
-                                        onClick = {
-                                            scope.launch {
-                                                val str = AppI18n.strings()
-                                                busyMessage = fmt(str.settingsBusyExportDownloadsFmt, "name" to entry.name)
-                                                runCatching {
-                                                    container.workspaceTransferManager.exportSingleFileToDownloads(entry.name)
-                                                }
-                                                    .onSuccess {
-                                                        showToast(
-                                                            fmt(str.settingsToastExportDownloadsOkFmt, "target" to it.targetDescription),
-                                                        )
-                                                    }
-                                                    .onFailure {
-                                                        showToast(fmt(str.settingsToastExportFailedFmt, "reason" to it.message))
-                                                    }
-                                                busyMessage = null
-                                            }
-                                        },
-                                    ) {
-                                        Icon(Icons.Default.Download, contentDescription = s.cdExportDownloads)
-                                    }
-                                }
-                                IconButton(
-                                    enabled = !isAnyBusy,
-                                    onClick = { pendingDeleteEntry = entry.name },
-                                ) {
-                                    Icon(Icons.Default.Delete, contentDescription = s.delete)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3. Pi-Agent Config & Session Backup/Restore
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = piWebCardColors(),
-                border = piWebCardBorder(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(s.settingsAgentBackupTitle, style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = s.settingsAgentBackupDesc,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Checkbox(
-                            checked = includeCredentialsInBackup,
-                            onCheckedChange = { includeCredentialsInBackup = it },
-                        )
-                        Text(
-                            text = s.settingsIncludeCredentials,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            enabled = !isAnyBusy,
-                            onClick = {
-                                val suffix = if (includeCredentialsInBackup) "full" else "no-creds"
-                                backupPiAgentLauncher.launch("pi-agent-backup-$suffix.tar.gz")
-                            },
-                        ) {
-                            Text(s.settingsExportBackup)
-                        }
-                        OutlinedButton(
-                            enabled = !isAnyBusy,
-                            onClick = { restorePiAgentLauncher.launch(arrayOf("*/*")) },
-                        ) {
-                            Text(s.settingsRestoreBackup)
-                        }
-                    }
-                }
-            }
-
-            // 4. Language Selector (aligned with upstream Pi-Web 7 locales + Follow System)
-            LanguageSelectorCard(
-                selectedLanguageTag = settings?.languageTag ?: LANGUAGE_TAG_AUTO,
-                onSelectLanguageTag = { tag ->
-                    AppI18n.setLanguageTag(tag)
-                    scope.launch {
-                        container.preferencesStore.setLanguageTag(tag)
-                    }
-                },
-            )
-
-            // 5. Screen Orientation & Desktop Web Mode
-            val currentOrientationMode = settings?.orientationMode ?: ScreenOrientationMode.FREE
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = piWebCardColors(),
-                border = piWebCardBorder(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(s.settingsOrientationTitle, style = MaterialTheme.typography.titleMedium)
+                // 4. Screen Orientation & Desktop Web Mode
+                val currentOrientationMode = settings?.orientationMode ?: ScreenOrientationMode.FREE
+                PiWebSection {
+                    Text(s.settingsOrientationTitle, style = MaterialTheme.typography.titleMedium, color = PiWebPalette.Text)
                     Text(
                         text = s.settingsOrientationDesc,
                         style = MaterialTheme.typography.bodySmall,
                         color = PiWebPalette.TextMuted,
                     )
+                    val orientationOptions = listOf(
+                        ScreenOrientationMode.LANDSCAPE to s.settingsOrientationLandscape,
+                        ScreenOrientationMode.PORTRAIT to s.settingsOrientationPortrait,
+                        ScreenOrientationMode.FREE to s.settingsOrientationFree,
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(PiWebPalette.BgPanel)
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            .height(IntrinsicSize.Min)
+                            .border(1.dp, PiWebPalette.Border, PiWebSharpShape),
                     ) {
-                        val options = listOf(
-                            ScreenOrientationMode.LANDSCAPE to s.settingsOrientationLandscape,
-                            ScreenOrientationMode.PORTRAIT to s.settingsOrientationPortrait,
-                            ScreenOrientationMode.FREE to s.settingsOrientationFree,
-                        )
-                        options.forEach { (mode, label) ->
+                        orientationOptions.forEachIndexed { index, (mode, label) ->
                             val selected = currentOrientationMode == mode
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (selected) PiWebPalette.Bg else Color.Transparent,
-                                border = if (selected) {
-                                    BorderStroke(1.dp, PiWebPalette.Accent.copy(alpha = 0.5f))
-                                } else {
-                                    null
-                                },
-                                shadowElevation = 0.dp,
+                            if (index > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .fillMaxHeight()
+                                        .background(PiWebPalette.Border),
+                                )
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .fillMaxHeight()
+                                    .background(if (selected) PiWebPalette.AccentSoft else PiWebPalette.BgPanel)
                                     .clickable {
                                         scope.launch {
                                             container.preferencesStore.setOrientationMode(mode)
                                         }
-                                    },
+                                    }
+                                    .padding(vertical = 10.dp, horizontal = 6.dp),
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
-                                ) {
-                                    Text(
-                                        text = label,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (selected) PiWebPalette.Accent else PiWebPalette.TextMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
+                                Text(
+                                    text = label,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) PiWebPalette.Accent else PiWebPalette.TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
                 }
-            }
 
-            // 6. Web Zoom Control (CSS zoom + 100% viewport height compensation)
-            val persistedZoom = settings?.webZoomPercent ?: DEFAULT_WEB_ZOOM_PERCENT
-            var zoomSliderValue by remember(persistedZoom) {
-                mutableStateOf(persistedZoom.toFloat())
-            }
-            var zoomInputText by remember(persistedZoom) {
-                mutableStateOf(persistedZoom.toString())
-            }
-            val activeZoomInt = zoomSliderValue.toInt().coerceIn(MIN_WEB_ZOOM_PERCENT, MAX_WEB_ZOOM_PERCENT)
-
-            fun applyZoomValue(rawPercent: Int, showClampToast: Boolean = false) {
-                val clamped = rawPercent.coerceIn(MIN_WEB_ZOOM_PERCENT, MAX_WEB_ZOOM_PERCENT)
-                zoomSliderValue = clamped.toFloat()
-                zoomInputText = clamped.toString()
-                container.webTabManager.setWebZoomPercent(clamped)
-                scope.launch {
-                    container.preferencesStore.setWebZoomPercent(clamped)
+                // 5. Web Zoom Control (CSS zoom + 100% viewport height compensation)
+                val persistedZoom = settings?.webZoomPercent ?: DEFAULT_WEB_ZOOM_PERCENT
+                var zoomSliderValue by remember(persistedZoom) {
+                    mutableStateOf(persistedZoom.toFloat())
                 }
-                if (showClampToast && clamped != rawPercent) {
-                    Toast.makeText(
-                        context,
-                        fmt(
-                            AppI18n.strings().settingsZoomClampedToastFmt,
-                            "min" to MIN_WEB_ZOOM_PERCENT,
-                            "max" to MAX_WEB_ZOOM_PERCENT,
-                        ),
-                        Toast.LENGTH_SHORT,
-                    ).show()
+                var zoomInputText by remember(persistedZoom) {
+                    mutableStateOf(persistedZoom.toString())
                 }
-            }
+                val activeZoomInt = zoomSliderValue.toInt().coerceIn(MIN_WEB_ZOOM_PERCENT, MAX_WEB_ZOOM_PERCENT)
 
-            fun submitZoomInput() {
-                val parsed = zoomInputText.trim().toIntOrNull()
-                if (parsed == null) {
-                    zoomInputText = activeZoomInt.toString()
-                    Toast.makeText(
-                        context,
-                        fmt(
-                            AppI18n.strings().settingsZoomInvalidToastFmt,
-                            "min" to MIN_WEB_ZOOM_PERCENT,
-                            "max" to MAX_WEB_ZOOM_PERCENT,
-                        ),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                    return
+                fun applyZoomValue(rawPercent: Int, showClampToast: Boolean = false) {
+                    val clamped = rawPercent.coerceIn(MIN_WEB_ZOOM_PERCENT, MAX_WEB_ZOOM_PERCENT)
+                    zoomSliderValue = clamped.toFloat()
+                    zoomInputText = clamped.toString()
+                    container.webTabManager.setWebZoomPercent(clamped)
+                    scope.launch {
+                        container.preferencesStore.setWebZoomPercent(clamped)
+                    }
+                    if (showClampToast && clamped != rawPercent) {
+                        Toast.makeText(
+                            context,
+                            fmt(
+                                AppI18n.strings().settingsZoomClampedToastFmt,
+                                "min" to MIN_WEB_ZOOM_PERCENT,
+                                "max" to MAX_WEB_ZOOM_PERCENT,
+                            ),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
                 }
-                applyZoomValue(parsed, showClampToast = true)
-            }
 
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = piWebCardColors(),
-                border = piWebCardBorder(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+                fun submitZoomInput() {
+                    val parsed = zoomInputText.trim().toIntOrNull()
+                    if (parsed == null) {
+                        zoomInputText = activeZoomInt.toString()
+                        Toast.makeText(
+                            context,
+                            fmt(
+                                AppI18n.strings().settingsZoomInvalidToastFmt,
+                                "min" to MIN_WEB_ZOOM_PERCENT,
+                                "max" to MAX_WEB_ZOOM_PERCENT,
+                            ),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        return
+                    }
+                    applyZoomValue(parsed, showClampToast = true)
+                }
+
+                PiWebSection {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -773,7 +568,7 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(s.settingsZoomTitle, style = MaterialTheme.typography.titleMedium)
+                            Text(s.settingsZoomTitle, style = MaterialTheme.typography.titleMedium, color = PiWebPalette.Text)
                             Text(
                                 text = "${activeZoomInt}%",
                                 style = MaterialTheme.typography.titleMedium.copy(
@@ -783,6 +578,7 @@ fun SettingsScreen(
                             )
                         }
                         TextButton(
+                            shape = PiWebSharpShape,
                             onClick = { applyZoomValue(DEFAULT_WEB_ZOOM_PERCENT) },
                             enabled = activeZoomInt != DEFAULT_WEB_ZOOM_PERCENT,
                         ) {
@@ -825,6 +621,7 @@ fun SettingsScreen(
                                 label = { Text(s.settingsZoomExactLabel) },
                                 suffix = { Text("%") },
                                 singleLine = true,
+                                shape = PiWebSharpShape,
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Number,
                                     imeAction = ImeAction.Done,
@@ -835,58 +632,249 @@ fun SettingsScreen(
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        OutlinedButton(onClick = { submitZoomInput() }) {
+                        OutlinedButton(
+                            shape = PiWebSharpShape,
+                            onClick = { submitZoomInput() },
+                        ) {
                             Text(s.apply)
                         }
                     }
+                    val zoomPresets = listOf(75, 85, 100, 115, 125)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min)
+                            .border(1.dp, PiWebPalette.Border, PiWebSharpShape),
+                    ) {
+                        zoomPresets.forEachIndexed { index, preset ->
+                            val selected = activeZoomInt == preset
+                            if (index > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .fillMaxHeight()
+                                        .background(PiWebPalette.Border),
+                                )
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .background(if (selected) PiWebPalette.AccentSoft else PiWebPalette.BgPanel)
+                                    .clickable { applyZoomValue(preset) }
+                                    .padding(vertical = 8.dp),
+                            ) {
+                                Text(
+                                    text = "${preset}%",
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) PiWebPalette.Accent else PiWebPalette.TextMuted,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 6. Private Workspace File Bridge (Zero MANAGE_EXTERNAL_STORAGE)
+                PiWebSection {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(s.settingsWorkspaceTitle, style = MaterialTheme.typography.titleMedium, color = PiWebPalette.Text)
+                        IconButton(onClick = { refreshWorkspaceEntries() }) {
+                            Icon(Icons.Default.Refresh, contentDescription = s.cdRefreshWorkspace)
+                        }
+                    }
+                    Text(
+                        text = s.settingsWorkspaceDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PiWebPalette.TextMuted,
+                    )
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        listOf(75, 85, 100, 115, 125).forEach { preset ->
-                            val selected = activeZoomInt == preset
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (selected) PiWebPalette.Accent.copy(alpha = 0.1f) else PiWebPalette.BgPanel,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selected) PiWebPalette.Accent.copy(alpha = 0.55f) else PiWebPalette.Border,
-                                ),
-                                shadowElevation = 0.dp,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { applyZoomValue(preset) },
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(vertical = 8.dp),
+                        Button(
+                            shape = PiWebSharpShape,
+                            onClick = { importFilesLauncher.launch(arrayOf("*/*")) },
+                            enabled = !isAnyBusy,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(s.settingsImportFiles, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            shape = PiWebSharpShape,
+                            onClick = { importArchiveLauncher.launch(arrayOf("*/*")) },
+                            enabled = !isAnyBusy,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(s.settingsImportArchive, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            shape = PiWebSharpShape,
+                            onClick = { importFolderLauncher.launch(null) },
+                            enabled = !isAnyBusy,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(s.settingsImportFolder, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+
+                    HorizontalDivider(thickness = 1.dp, color = PiWebPalette.Border)
+
+                    if (entries.isEmpty()) {
+                        Text(
+                            text = s.settingsWorkspaceEmpty,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PiWebPalette.TextMuted,
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, PiWebPalette.Border, PiWebSharpShape),
+                        ) {
+                            entries.forEachIndexed { idx, entry ->
+                                if (idx > 0) {
+                                    HorizontalDivider(thickness = 1.dp, color = PiWebPalette.Border)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(PiWebPalette.BgPanel)
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Text(
-                                        text = "${preset}%",
-                                        fontSize = 12.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (selected) PiWebPalette.Accent else PiWebPalette.TextMuted,
-                                        maxLines = 1,
+                                    Icon(
+                                        imageVector = if (entry.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile,
+                                        contentDescription = null,
+                                        tint = PiWebPalette.TextMuted,
                                     )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = entry.name,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = PiWebPalette.Text,
+                                        )
+                                        Text(
+                                            text = "${if (entry.isDirectory) s.settingsEntryDirectory else s.settingsEntryFile} · ${formatBytes(entry.sizeBytes)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = PiWebPalette.TextMuted,
+                                        )
+                                    }
+                                    TextButton(
+                                        shape = PiWebSharpShape,
+                                        enabled = !isAnyBusy,
+                                        onClick = {
+                                            pendingExportEntry = entry.name
+                                            pendingExportFormat = ExportFormat.ZIP
+                                            exportZipLauncher.launch("${entry.name}.zip")
+                                        },
+                                    ) {
+                                        Text("ZIP")
+                                    }
+                                    TextButton(
+                                        shape = PiWebSharpShape,
+                                        enabled = !isAnyBusy,
+                                        onClick = {
+                                            pendingExportEntry = entry.name
+                                            pendingExportFormat = ExportFormat.TAR_GZ
+                                            exportTarGzLauncher.launch("${entry.name}.tar.gz")
+                                        },
+                                    ) {
+                                        Text("TGZ")
+                                    }
+                                    if (!entry.isDirectory) {
+                                        IconButton(
+                                            enabled = !isAnyBusy,
+                                            onClick = {
+                                                scope.launch {
+                                                    val str = AppI18n.strings()
+                                                    busyMessage = fmt(str.settingsBusyExportDownloadsFmt, "name" to entry.name)
+                                                    runCatching {
+                                                        container.workspaceTransferManager.exportSingleFileToDownloads(entry.name)
+                                                    }
+                                                        .onSuccess {
+                                                            showToast(
+                                                                fmt(str.settingsToastExportDownloadsOkFmt, "target" to it.targetDescription),
+                                                            )
+                                                        }
+                                                        .onFailure {
+                                                            showToast(fmt(str.settingsToastExportFailedFmt, "reason" to it.message))
+                                                        }
+                                                    busyMessage = null
+                                                }
+                                            },
+                                        ) {
+                                            Icon(Icons.Default.Download, contentDescription = s.cdExportDownloads)
+                                        }
+                                    }
+                                    IconButton(
+                                        enabled = !isAnyBusy,
+                                        onClick = { pendingDeleteEntry = entry.name },
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = s.delete)
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            // 7. Network Proxy Configuration
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = piWebCardColors(),
-                border = piWebCardBorder(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(s.settingsProxyTitle, style = MaterialTheme.typography.titleMedium)
+                // 7. Pi-Agent Config & Session Backup/Restore
+                PiWebSection(contentSpacing = 8.dp) {
+                    Text(s.settingsAgentBackupTitle, style = MaterialTheme.typography.titleMedium, color = PiWebPalette.Text)
+                    Text(
+                        text = s.settingsAgentBackupDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PiWebPalette.TextMuted,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Checkbox(
+                            checked = includeCredentialsInBackup,
+                            onCheckedChange = { includeCredentialsInBackup = it },
+                        )
+                        Text(
+                            text = s.settingsIncludeCredentials,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PiWebPalette.Text,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            shape = PiWebSharpShape,
+                            enabled = !isAnyBusy,
+                            onClick = {
+                                val suffix = if (includeCredentialsInBackup) "full" else "no-creds"
+                                backupPiAgentLauncher.launch("pi-agent-backup-$suffix.tar.gz")
+                            },
+                        ) {
+                            Text(s.settingsExportBackup)
+                        }
+                        OutlinedButton(
+                            shape = PiWebSharpShape,
+                            enabled = !isAnyBusy,
+                            onClick = { restorePiAgentLauncher.launch(arrayOf("*/*")) },
+                        ) {
+                            Text(s.settingsRestoreBackup)
+                        }
+                    }
+                }
+
+                // 8. Network Proxy Configuration
+                PiWebSection(contentSpacing = 8.dp) {
+                    Text(s.settingsProxyTitle, style = MaterialTheme.typography.titleMedium, color = PiWebPalette.Text)
                     DisableSelection {
                         OutlinedTextField(
                             value = httpProxyInput,
@@ -894,6 +882,7 @@ fun SettingsScreen(
                             label = { Text("HTTP_PROXY") },
                             placeholder = { Text(s.settingsProxyPlaceholder) },
                             singleLine = true,
+                            shape = PiWebSharpShape,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         OutlinedTextField(
@@ -902,6 +891,7 @@ fun SettingsScreen(
                             label = { Text("HTTPS_PROXY") },
                             placeholder = { Text(s.settingsProxyPlaceholder) },
                             singleLine = true,
+                            shape = PiWebSharpShape,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         OutlinedTextField(
@@ -909,11 +899,13 @@ fun SettingsScreen(
                             onValueChange = { noProxyInput = it },
                             label = { Text("NO_PROXY") },
                             singleLine = true,
+                            shape = PiWebSharpShape,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
+                            shape = PiWebSharpShape,
                             onClick = {
                                 scope.launch {
                                     container.preferencesStore.setProxySettings(
@@ -931,6 +923,7 @@ fun SettingsScreen(
                             Text(s.settingsProxySaveRestartBtn)
                         }
                         OutlinedButton(
+                            shape = PiWebSharpShape,
                             onClick = {
                                 httpProxyInput = ""
                                 httpsProxyInput = ""
@@ -945,19 +938,10 @@ fun SettingsScreen(
                         }
                     }
                 }
-            }
 
-            // 8. Engine Control, Pi-Web Upgrade & Rootfs Atomic Update
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = piWebCardColors(),
-                border = piWebCardBorder(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(s.settingsEngineSectionTitle, style = MaterialTheme.typography.titleMedium)
+                // 9. Engine Control, Pi-Web Upgrade & Rootfs Atomic Update
+                PiWebSection(showBottomDivider = false) {
+                    Text(s.settingsEngineSectionTitle, style = MaterialTheme.typography.titleMedium, color = PiWebPalette.Text)
                     Text(
                         text = fmt(
                             s.settingsEngineStatusFmt,
@@ -966,37 +950,44 @@ fun SettingsScreen(
                             "mem" to (engineStatus.memoryMb?.let { " · ${it} MB" }.orEmpty()),
                         ),
                         style = MaterialTheme.typography.bodySmall,
+                        color = PiWebPalette.TextMuted,
                     )
                     val meta = settings?.rootfsMeta
                     if (meta != null && meta.rootfsVersion.isNotBlank()) {
                         Text(
                             text = "Rootfs: ${meta.rootfsVersion} · Node: ${meta.nodeVersion} · pi-web: ${meta.piWebVersion}",
                             style = MaterialTheme.typography.bodySmall,
+                            color = PiWebPalette.TextMuted,
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedButton(
+                            shape = PiWebSharpShape,
                             onClick = { EngineService.start(context) },
                             enabled = !isAnyBusy,
                         ) { Text(s.start) }
                         OutlinedButton(
+                            shape = PiWebSharpShape,
                             onClick = { EngineService.restart(context) },
                             enabled = !isAnyBusy,
                         ) { Text(s.restart) }
                         OutlinedButton(
+                            shape = PiWebSharpShape,
                             onClick = { EngineService.stop(context) },
                             enabled = engineStatus.phase != EnginePhase.STOPPED,
                         ) { Text(s.stop) }
                         OutlinedButton(
+                            shape = PiWebSharpShape,
                             onClick = { EngineService.probeNow(context) },
                             enabled = engineStatus.phase == EnginePhase.RUNNING,
                         ) { Text(s.wizardAuthSelfCheck) }
                     }
 
-                    HorizontalDivider()
+                    HorizontalDivider(thickness = 1.dp, color = PiWebPalette.Border)
 
                     Button(
+                        shape = PiWebSharpShape,
                         enabled = !isAnyBusy && container.rootfsManager.isInstalled(),
                         onClick = {
                             scope.launch {
@@ -1042,12 +1033,14 @@ fun SettingsScreen(
                             onValueChange = { manifestUrlInput = it },
                             label = { Text(s.settingsManifestUrlLabel) },
                             singleLine = true,
+                            shape = PiWebSharpShape,
                             enabled = !isAnyBusy,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
+                            shape = PiWebSharpShape,
                             enabled = !isAnyBusy && manifestUrlInput.trim().startsWith("http"),
                             onClick = {
                                 scope.launch {
@@ -1075,6 +1068,7 @@ fun SettingsScreen(
                             Text(s.settingsUpdateRootfsOnline)
                         }
                         OutlinedButton(
+                            shape = PiWebSharpShape,
                             enabled = !isAnyBusy,
                             onClick = { importLocalRootfsLauncher.launch(arrayOf("*/*")) },
                         ) {
@@ -1083,14 +1077,14 @@ fun SettingsScreen(
                     }
 
                     if (engineStatus.phase == EnginePhase.RUNNING) {
-                        TextButton(onClick = onBackToWeb) {
+                        TextButton(shape = PiWebSharpShape, onClick = onBackToWeb) {
                             Text(s.settingsBackToWorkspace)
                         }
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(64.dp))
+                Spacer(modifier = Modifier.height(64.dp))
+            }
         }
     }
 
@@ -1098,10 +1092,13 @@ fun SettingsScreen(
     if (deleteTarget != null) {
         AlertDialog(
             onDismissRequest = { pendingDeleteEntry = null },
-            title = { Text(s.settingsDeleteDialogTitle) },
-            text = { Text(fmt(s.settingsDeleteDialogTextFmt, "name" to deleteTarget)) },
+            shape = PiWebSharpShape,
+            containerColor = PiWebPalette.Bg,
+            title = { Text(s.settingsDeleteDialogTitle, color = PiWebPalette.Text) },
+            text = { Text(fmt(s.settingsDeleteDialogTextFmt, "name" to deleteTarget), color = PiWebPalette.TextMuted) },
             confirmButton = {
                 TextButton(
+                    shape = PiWebSharpShape,
                     onClick = {
                         pendingDeleteEntry = null
                         scope.launch {
@@ -1114,7 +1111,7 @@ fun SettingsScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDeleteEntry = null }) {
+                TextButton(shape = PiWebSharpShape, onClick = { pendingDeleteEntry = null }) {
                     Text(s.cancel)
                 }
             },

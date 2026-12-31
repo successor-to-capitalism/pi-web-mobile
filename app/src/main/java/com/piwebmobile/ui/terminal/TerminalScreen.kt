@@ -74,6 +74,7 @@ import com.piwebmobile.i18n.AppI18n
 import com.piwebmobile.i18n.LocalAppStrings
 import com.piwebmobile.i18n.fmt
 import com.piwebmobile.terminal.TerminalTabKind
+import com.piwebmobile.ui.theme.PiWebSharpShape
 import com.termux.terminal.KeyHandler
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
@@ -213,7 +214,7 @@ fun TerminalScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(0.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             snapshot.tabs.forEach { tab ->
@@ -221,6 +222,7 @@ fun TerminalScreen(
                                 FilterChip(
                                     selected = selected,
                                     onClick = { manager.selectTab(tab.id) },
+                                    shape = PiWebSharpShape,
                                     colors = FilterChipDefaults.filterChipColors(
                                         containerColor = ComposeColor.Black,
                                         labelColor = ComposeColor.White,

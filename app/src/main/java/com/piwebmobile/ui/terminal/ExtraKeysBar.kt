@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -34,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.piwebmobile.terminal.ModifierState
+import com.piwebmobile.ui.theme.PiWebSharpShape
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -63,16 +63,14 @@ fun ExtraKeysBar(
         Column(modifier = Modifier.fillMaxWidth()) {
             HorizontalDivider(color = Color.White.copy(alpha = 0.25f))
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(0.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 RepeatableKeyButton(
@@ -125,7 +123,7 @@ fun ExtraKeysBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(0.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 RepeatableKeyButton(
@@ -216,7 +214,7 @@ private fun ModifierKeyButton(
         color = containerColor,
         contentColor = contentColor,
         border = borderStroke,
-        shape = RoundedCornerShape(6.dp),
+        shape = PiWebSharpShape,
         modifier = Modifier
             .height(34.dp)
             .widthIn(min = 52.dp)
@@ -258,7 +256,7 @@ private fun RepeatableKeyButton(
             Color.White.copy(alpha = 0.35f)
         },
         border = BorderStroke(1.dp, Color.White.copy(alpha = if (enabled) 0.35f else 0.15f)),
-        shape = RoundedCornerShape(6.dp),
+        shape = PiWebSharpShape,
         modifier = Modifier
             .height(34.dp)
             .widthIn(min = 44.dp)

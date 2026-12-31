@@ -16,6 +16,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.piwebmobile.BuildConfig
 import com.piwebmobile.i18n.AppLocale
 import com.piwebmobile.i18n.LANGUAGE_TAG_AUTO
+import com.piwebmobile.ui.theme.AppThemePreference
+import com.piwebmobile.ui.theme.THEME_PREFERENCE_AUTO
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -78,6 +80,8 @@ data class AppSettings(
     val orientationMode: ScreenOrientationMode = ScreenOrientationMode.FREE,
     val webZoomPercent: Int = DEFAULT_WEB_ZOOM_PERCENT,
     val languageTag: String = LANGUAGE_TAG_AUTO,
+    val themePreference: String = THEME_PREFERENCE_AUTO,
+    val hasExplicitThemePreference: Boolean = false,
 )
 
 class PreferencesStore(context: Context) {
@@ -102,9 +106,11 @@ class PreferencesStore(context: Context) {
         val SCREEN_ORIENTATION_MODE = stringPreferencesKey("screen_orientation_mode")
         val WEB_ZOOM_PERCENT = intPreferencesKey("web_zoom_percent")
         val APP_LANGUAGE_TAG = stringPreferencesKey("app_language_tag")
+        val APP_THEME_PREFERENCE = stringPreferencesKey("app_theme_preference")
     }
 
     val settingsFlow: Flow<AppSettings> = dataStore.data.map { prefs ->
+        val rawTheme = prefs[Keys.APP_THEME_PREFERENCE]
         AppSettings(
             manifestUrl = prefs[Keys.MANIFEST_URL] ?: BuildConfig.DEFAULT_ROOTFS_MANIFEST_URL,
             proxy = ProxySettings(
@@ -130,6 +136,8 @@ class PreferencesStore(context: Context) {
             webZoomPercent = (prefs[Keys.WEB_ZOOM_PERCENT] ?: DEFAULT_WEB_ZOOM_PERCENT)
                 .coerceIn(MIN_WEB_ZOOM_PERCENT, MAX_WEB_ZOOM_PERCENT),
             languageTag = AppLocale.fromTagOrNull(prefs[Keys.APP_LANGUAGE_TAG])?.tag ?: LANGUAGE_TAG_AUTO,
+            themePreference = AppThemePreference.normalizeId(rawTheme),
+            hasExplicitThemePreference = rawTheme != null,
         )
     }
 
@@ -207,6 +215,13 @@ class PreferencesStore(context: Context) {
         val normalized = AppLocale.fromTagOrNull(tag)?.tag ?: LANGUAGE_TAG_AUTO
         dataStore.edit {
             it[Keys.APP_LANGUAGE_TAG] = normalized
+        }
+    }
+
+    suspend fun setThemePreference(themeId: String) {
+        val normalized = AppThemePreference.normalizeId(themeId)
+        dataStore.edit {
+            it[Keys.APP_THEME_PREFERENCE] = normalized
         }
     }
 }

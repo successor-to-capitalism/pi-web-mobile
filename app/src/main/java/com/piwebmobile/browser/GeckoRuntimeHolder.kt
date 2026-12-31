@@ -137,7 +137,7 @@ class GeckoRuntimeHolder(
                 .javaScriptEnabled(true)
                 .webFontsEnabled(true)
                 .allowInsecureConnections(GeckoRuntimeSettings.ALLOW_ALL)
-                .preferredColorScheme(GeckoRuntimeSettings.COLOR_SCHEME_LIGHT)
+                .preferredColorScheme(GeckoRuntimeSettings.COLOR_SCHEME_SYSTEM)
                 .consoleOutput(BuildConfig.DEBUG)
                 .remoteDebuggingEnabled(BuildConfig.DEBUG)
                 .build()

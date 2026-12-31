@@ -20,6 +20,8 @@ import com.piwebmobile.data.PreferencesStore
 import com.piwebmobile.engine.EngineLogStore
 import com.piwebmobile.i18n.AppI18n
 import com.piwebmobile.i18n.AppLocale
+import com.piwebmobile.ui.theme.AppThemeHolder
+import com.piwebmobile.ui.theme.AppThemePreference
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.UUID
@@ -185,6 +187,8 @@ class WebTabManager(
     private var desktopModeEnabled = false
     private var webZoomPercent: Int = DEFAULT_WEB_ZOOM_PERCENT
     private var webLocaleTag: String = AppI18n.currentLocale().tag
+    private var webThemeId: String = AppThemeHolder.currentPreference().id
+    private var hasExplicitWebTheme: Boolean = AppThemeHolder.hasExplicitPreference()
     private var pendingPersistRunnable: Runnable? = null
 
     @Volatile
@@ -504,6 +508,36 @@ class WebTabManager(
         }
     }
 
+    /**
+     * Broadcasts the active Pi-Web theme preference (`auto`, `light`, `dark`, `mist`, etc.)
+     * to all open tabs over `piTabBridge` so Pi-Web's `localStorage["pi-theme"]` stays synced
+     * with the Android host settings (outer -> inner sync).
+     */
+    fun setWebTheme(
+        themeId: String,
+        explicit: Boolean = true,
+        reloadIfChanged: Boolean = false,
+    ) {
+        val normalized = AppThemePreference.normalizeId(themeId)
+        runOnMain {
+            val changed = webThemeId != normalized
+            val prevExplicit = hasExplicitWebTheme
+            webThemeId = normalized
+            if (explicit) {
+                hasExplicitWebTheme = true
+            }
+            if (!changed && prevExplicit == hasExplicitWebTheme) return@runOnMain
+            val payload = JSONObject()
+                .put("type", "setWebTheme")
+                .put("theme", normalized)
+                .put("reload", reloadIfChanged && changed)
+                .put("preferWebIfUnset", !hasExplicitWebTheme)
+            tabs.forEach { tab ->
+                runCatching { tab.bridgePort?.postMessage(payload) }
+            }
+        }
+    }
+
     fun goBackActiveTab(): Boolean {
         val tab = tabs.firstOrNull { it.id == activeTabId } ?: return false
         val session = tab.session ?: return false
@@ -649,6 +683,15 @@ class WebTabManager(
                             .put("reload", false),
                     )
                 }
+                runCatching {
+                    port.postMessage(
+                        JSONObject()
+                            .put("type", "setWebTheme")
+                            .put("theme", webThemeId)
+                            .put("reload", hasExplicitWebTheme)
+                            .put("preferWebIfUnset", !hasExplicitWebTheme),
+                    )
+                }
                 tab.pendingRestoreState?.let { state ->
                     tab.pendingRestoreState = null
                     runCatching {
@@ -693,6 +736,30 @@ class WebTabManager(
                             }
                             tab.currentViewState = parsed
                             scheduleDebouncedPersist()
+                        }
+                    }
+                } else if (payload.optString("type") == "webThemeChanged") {
+                    val reported = AppThemePreference.fromIdOrNull(payload.optString("theme", ""))
+                    if (reported != null) {
+                        val changed = webThemeId != reported.id || !hasExplicitWebTheme
+                        webThemeId = reported.id
+                        hasExplicitWebTheme = true
+                        if (changed) {
+                            AppThemeHolder.setPreference(reported.id, markExplicit = true)
+                            scope.launch {
+                                preferencesStore.setThemePreference(reported.id)
+                            }
+                            // Propagate to any other open tabs so multi-tab themes stay aligned
+                            val syncPayload = JSONObject()
+                                .put("type", "setWebTheme")
+                                .put("theme", reported.id)
+                                .put("reload", true)
+                                .put("preferWebIfUnset", false)
+                            tabs.forEach { other ->
+                                if (other !== tab) {
+                                    runCatching { other.bridgePort?.postMessage(syncPayload) }
+                                }
+                            }
                         }
                     }
                 }

@@ -72,6 +72,15 @@ fun PiGeckoTabView(
         }
     }
 
+    LaunchedEffect(session, isLoading) {
+        val view = geckoViewRef
+        if (session != null && !isLoading && view != null) {
+            view.post {
+                view.invalidate()
+            }
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -81,6 +90,9 @@ fun PiGeckoTabView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 GeckoView(ctx).apply {
+                    // Use TextureView so Gecko renders directly inside Compose's hardware-accelerated
+                    // view hierarchy without SurfaceView hole-punching / first-paint white cover stalls.
+                    setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -88,6 +100,11 @@ fun PiGeckoTabView(
                     geckoViewRef = this
                     if (session != null) {
                         setSession(session)
+                        post {
+                            requestFocus()
+                            session.setFocused(true)
+                            invalidate()
+                        }
                     }
                 }
             },
@@ -99,6 +116,11 @@ fun PiGeckoTabView(
                     }
                 } else if (view.session !== session) {
                     view.setSession(session)
+                    view.post {
+                        view.requestFocus()
+                        session.setFocused(true)
+                        view.invalidate()
+                    }
                 }
             },
         )

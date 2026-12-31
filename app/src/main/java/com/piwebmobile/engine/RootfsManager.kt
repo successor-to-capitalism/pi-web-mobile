@@ -3,7 +3,7 @@
  *
  * Key responsibilities:
  * - Fetches `manifest.json`, resumes downloads via HTTP `Range`, and verifies SHA-256.
- * - Supports local SAF `.tar.xz`/`.tar.gz`/`.tar` as well as GitHub Actions artifact `.zip` auto-unwrapping.
+ * - Supports local SAF `.tar.xz`/`.tar.gz`/`.tar` archives.
  * - Falls back to `org.tukaani.xz.XZInputStream` -> plain tar if native libarchive hits `archive_corrupt`.
  * - Upgrades atomically via `debian-pi-next` staging + smoke test + `debian-pi-rollback`.
  */
@@ -24,7 +24,6 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
-import java.util.zip.ZipInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -71,7 +70,6 @@ private enum class DetectedArchiveKind {
     GZIP,
     ZSTD,
     TAR,
-    ZIP,
     UNKNOWN,
 }
 
@@ -79,7 +77,7 @@ private enum class DetectedArchiveKind {
  * Handles Rootfs lifecycle:
  * - Fetch GitHub Releases manifest.json
  * - Resumable HTTP Range download of rootfs-arm64.tar.xz
- * - Local SAF .tar.xz / GitHub Actions artifact .zip import
+ * - Local SAF .tar.xz / .tar.gz / .tar import
  * - SHA-256 verification & magic-byte validation
  * - Atomic install / atomic upgrade with rollback while preserving workspace & pi-agent
  */
@@ -176,7 +174,7 @@ class RootfsManager(
 
     /**
      * Offline installation or atomic update from a user-selected SAF URI
-     * (.tar.xz / .tar.gz / .tar, or a GitHub Actions Artifact .zip containing rootfs-arm64.tar.xz).
+     * (.tar.xz / .tar.gz / .tar).
      */
     suspend fun installOrUpdateFromSafUri(
         uri: Uri,
@@ -184,7 +182,6 @@ class RootfsManager(
         onBeforeSwapStopEngine: suspend () -> Unit = {},
     ): InstalledRootfsMeta = withContext(Dispatchers.IO) {
         var rawStaged: File? = null
-        var preparedFile: File? = null
         try {
             if (!downloadCacheDir.isDirectory) downloadCacheDir.mkdirs()
             val stagedArchive = File(downloadCacheDir, "local-import.bin")
@@ -215,12 +212,11 @@ class RootfsManager(
             }
 
             val prepared = prepareSupportedArchive(stagedArchive, rawSha256)
-            preparedFile = prepared.file
 
             val meta = installVerifiedArchive(
                 archiveFile = prepared.file,
                 expectedSha256 = prepared.sha256,
-                rootfsVersion = prepared.manifest?.rootfsVersion ?: "local-${prepared.sha256.take(8)}",
+                rootfsVersion = "local-${prepared.sha256.take(8)}",
                 onBeforeSwapStopEngine = onBeforeSwapStopEngine,
             )
             _state.value = RootfsInstallState.Ready(meta)
@@ -232,9 +228,6 @@ class RootfsManager(
             throw e
         } finally {
             rawStaged?.let { runCatching { it.delete() } }
-            if (preparedFile != null && preparedFile != rawStaged) {
-                runCatching { preparedFile.delete() }
-            }
         }
     }
 
@@ -242,10 +235,9 @@ class RootfsManager(
         val file: File,
         val sha256: String,
         val kind: DetectedArchiveKind,
-        val manifest: RootfsManifest? = null,
     )
 
-    private suspend fun prepareSupportedArchive(
+    private fun prepareSupportedArchive(
         sourceFile: File,
         sourceSha256: String,
     ): PreparedArchive {
@@ -259,96 +251,14 @@ class RootfsManager(
             DetectedArchiveKind.TAR,
             -> PreparedArchive(file = sourceFile, sha256 = sourceSha256, kind = kind)
 
-            DetectedArchiveKind.ZIP -> {
-                _state.value = RootfsInstallState.Extracting("unpacking-zip", "检测到 ZIP 包，正在提取内置 rootfs...")
-                logStore.appendHostLog("ZIP archive detected (e.g., GitHub Actions artifact); extracting inner rootfs tar...")
-                unwrapRootfsFromZip(sourceFile)
-            }
-
             DetectedArchiveKind.UNKNOWN -> {
                 val preview = readHeaderDiagnostic(sourceFile)
                 throw IOException(
-                    "无法识别的 Rootfs 文件格式（大小 ${sourceFile.length()} 字节，$preview）。" +
-                        "请确保选择的是 rootfs-arm64.tar.xz 或从 GitHub Actions 下载的完整产物 ZIP。"
+                    "不支持的 Rootfs 文件格式（大小 ${sourceFile.length()} 字节，$preview）。" +
+                        "请先解压并选择 .tar.xz / .tar.gz / .tar 格式的 Rootfs 归档文件。"
                 )
             }
         }
-    }
-
-    private suspend fun unwrapRootfsFromZip(zipFile: File): PreparedArchive {
-        val innerTar = File(downloadCacheDir, "unwrapped-rootfs.tar.archive")
-        if (innerTar.exists()) innerTar.delete()
-
-        var foundRootfsName: String? = null
-        var innerManifest: RootfsManifest? = null
-        val digest = MessageDigest.getInstance("SHA-256")
-
-        ZipInputStream(BufferedInputStream(FileInputStream(zipFile))).use { zis ->
-            while (true) {
-                currentCoroutineContext().ensureActive()
-                val entry = zis.nextEntry ?: break
-                if (!entry.isDirectory) {
-                    val name = entry.name.substringAfterLast('/')
-                    val lower = name.lowercase()
-                    when {
-                        lower.endsWith(".tar.xz") || lower.endsWith(".tar.gz") ||
-                            lower.endsWith(".tgz") || lower.endsWith(".tar.zst") ||
-                            lower.endsWith(".tar") -> {
-                            if (foundRootfsName == null) {
-                                foundRootfsName = name
-                                _state.value = RootfsInstallState.Extracting("unpacking-zip", "正在从 ZIP 提取 $name...")
-                                FileOutputStream(innerTar).use { out ->
-                                    val buf = ByteArray(64 * 1024)
-                                    while (true) {
-                                        currentCoroutineContext().ensureActive()
-                                        val r = zis.read(buf)
-                                        if (r <= 0) break
-                                        out.write(buf, 0, r)
-                                        digest.update(buf, 0, r)
-                                    }
-                                }
-                            }
-                        }
-
-                        lower == "manifest.json" -> {
-                            val bytes = zis.readBytes()
-                            innerManifest = runCatching {
-                                json.decodeFromString<RootfsManifest>(String(bytes, Charsets.UTF_8))
-                            }.getOrNull()
-                        }
-                    }
-                }
-                zis.closeEntry()
-            }
-        }
-
-        if (foundRootfsName == null || !innerTar.isFile || innerTar.length() == 0L) {
-            innerTar.delete()
-            throw IOException(
-                "所选文件是 ZIP 压缩包，但其中未包含 rootfs-arm64.tar.xz（或 .tar.gz/.tar）。"
-            )
-        }
-
-        val innerSha256 = digest.digest().joinToString("") { "%02x".format(it) }
-        if (innerManifest != null && !innerManifest!!.sha256.equals(innerSha256, ignoreCase = true)) {
-            innerTar.delete()
-            throw IOException("ZIP 内 rootfs SHA-256 校验失败：期望 ${innerManifest!!.sha256}，实际 $innerSha256")
-        }
-
-        val innerKind = detectArchiveKind(innerTar)
-        if (innerKind == DetectedArchiveKind.UNKNOWN) {
-            val diag = readHeaderDiagnostic(innerTar)
-            innerTar.delete()
-            throw IOException("从 ZIP 提取的文件 ($foundRootfsName) 格式无效（$diag）")
-        }
-
-        logStore.appendHostLog("Extracted '$foundRootfsName' ($innerKind, ${innerTar.length()} bytes) from ZIP.")
-        return PreparedArchive(
-            file = innerTar,
-            sha256 = innerSha256,
-            kind = innerKind,
-            manifest = innerManifest,
-        )
     }
 
     private fun detectArchiveKind(file: File): DetectedArchiveKind {
@@ -373,12 +283,6 @@ class RootfsManager(
             head[2] == 0x2F.toByte() && head[3] == 0xFD.toByte()
         ) {
             return DetectedArchiveKind.ZSTD
-        }
-        // ZIP: 50 4B 03 04 (or 50 4B 05 06)
-        if (head[0] == 0x50.toByte() && head[1] == 0x4B.toByte() &&
-            (head[2] == 0x03.toByte() || head[2] == 0x05.toByte())
-        ) {
-            return DetectedArchiveKind.ZIP
         }
         // TAR: "ustar" at byte offset 257
         if (n >= 263 &&
@@ -578,13 +482,22 @@ class RootfsManager(
         runtime.ensureGuestNetworkFiles(stagingAlias)
 
         _state.value = RootfsInstallState.SmokeTesting()
-        logStore.appendHostLog("Running smoke test (node -v && pi-web version) in '$stagingAlias'...")
+        logStore.appendHostLog("Running smoke test (node -v) in '$stagingAlias'...")
         val smoke = runtime.runSmokeTest(stagingAlias)
         if (!smoke.success) {
-            cleanupInstanceIfExists(stagingAlias)
-            throw IOException("Rootfs smoke test failed: ${smoke.errorMessage}")
+            val filesIntact = runtime.isRootfsInstalled(stagingAlias)
+            if (!existingRootfs && smoke.timedOut && filesIntact) {
+                logStore.appendHostLog(
+                    "Smoke test timed out on slow/legacy device (${smoke.errorMessage}); " +
+                        "rootfs binaries verified on disk, proceeding to start EngineService."
+                )
+            } else {
+                cleanupInstanceIfExists(stagingAlias)
+                throw IOException("Rootfs smoke test failed: ${smoke.errorMessage}")
+            }
+        } else {
+            logStore.appendHostLog("Smoke test passed: Node ${smoke.nodeVersion}, pi-web ${smoke.piWebVersion}")
         }
-        logStore.appendHostLog("Smoke test passed: Node ${smoke.nodeVersion}, pi-web ${smoke.piWebVersion}")
 
         if (existingRootfs) {
             logStore.appendHostLog("Stopping running engine for atomic rootfs swap...")

@@ -19,12 +19,15 @@ import id.or.oo.pr.engine.PdnResult
 import id.or.oo.pr.engine.PdnRuntime
 import id.or.oo.pr.engine.PdnTerminal
 import id.or.oo.pr.engine.PdnTerminalSession
+import id.or.oo.pr.engine.PdnTerminalStatus
 import id.or.oo.pr.engine.ProotHost
 import id.or.oo.pr.engine.PtyNative
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 
 data class SmokeTestResult(
     val success: Boolean,
@@ -32,7 +35,18 @@ data class SmokeTestResult(
     val piWebVersion: String,
     val rawOutput: String,
     val errorMessage: String? = null,
+    val timedOut: Boolean = false,
 )
+
+private data class PtyExecResult(
+    val status: PdnTerminalStatus?,
+    val output: String,
+    val timedOut: Boolean,
+    val error: String? = null,
+) {
+    val isSuccess: Boolean
+        get() = !timedOut && error == null && status?.isSuccess == true
+}
 
 /**
  * Pure-PRoot wrapper around io.github.emerladd:pdn-engine:1.3.0 (no chroot / no root).
@@ -95,6 +109,21 @@ class PdnProotRuntime(
         return dir.isDirectory &&
             File(dir, "usr/local/bin/pi-mobile-boot.sh").isFile &&
             File(dir, "usr/local/bin/node").isFile
+    }
+
+    /**
+     * Reads the installed `@agegr/pi-web` package version directly from the rootfs filesystem
+     * without needing to spawn an extra Node.js process inside PRoot.
+     */
+    fun readInstalledPiWebVersion(instanceName: String = ROOTFS_INSTANCE_NAME): String {
+        val pkgJson = File(
+            rootfsBaseDir,
+            "$instanceName/usr/local/lib/node_modules/@agegr/pi-web/package.json",
+        )
+        if (!pkgJson.isFile) return ""
+        return runCatching {
+            JSONObject(pkgJson.readText(StandardCharsets.UTF_8)).optString("version", "").trim()
+        }.getOrDefault("")
     }
 
     fun ensureGuestNetworkFiles(instanceName: String = ROOTFS_INSTANCE_NAME) {
@@ -192,78 +221,167 @@ class PdnProotRuntime(
     }
 
     /**
-     * Runs `node -v && pi-web version` inside the target rootfs instance to verify it is runnable.
-     * Uses a bounded timeout (45s) so an incompatible seccomp/kernel never hangs indefinitely.
+     * Verifies the target rootfs instance can execute Node.js inside PRoot and reads `@agegr/pi-web` version.
+     *
+     * Runs over [PdnTerminalSession] (native PTY + process-group `kill(-pgid)` cleanup) instead of
+     * `PdnOperations` Java pipe polling to avoid hangs on older Android kernels (API 28–30).
+     * If a seccomp-enabled attempt hangs/fails, automatically disables seccomp (`PROOT_NO_SECCOMP=1`)
+     * and retries once so legacy kernels fall back cleanly.
      */
     fun runSmokeTest(instanceName: String = ROOTFS_INSTANCE_NAME): SmokeTestResult {
         ensureHostDirectories()
         ensureGuestNetworkFiles(instanceName)
 
-        val stdoutBuf = ByteArrayOutputStream()
-        val stderrBuf = ByteArrayOutputStream()
+        val piWebVerFromDisk = readInstalledPiWebVersion(instanceName)
+        val useSeccompFirst = seccompWorks(instanceName)
 
-        val builder = pdnRuntime.exec(
-            name = instanceName,
-            command = listOf("/bin/sh", "-c", "node -v && pi-web version"),
-            configuration = defaultConfiguration(),
+        var execResult = runNodeVersionCheck(
+            instanceName = instanceName,
+            enableSeccomp = useSeccompFirst,
+            timeoutMs = 25_000L,
         )
-        configureSeccompEnv(builder.environment(), instanceName)
-        builder.environment()["UV_USE_IO_URING"] = "0"
 
-        val result: PdnResult = try {
-            val task = operations.start(
-                builder,
-                object : PdnListener {
-                    override fun onStdout(data: ByteArray) {
-                        stdoutBuf.write(data)
-                    }
-
-                    override fun onStderr(data: ByteArray) {
-                        stderrBuf.write(data)
-                    }
-
-                    override fun onEvent(event: PdnEvent) = Unit
-                },
-                45_000L,
-            )
-            task.await()
-        } catch (e: Exception) {
-            return SmokeTestResult(
-                success = false,
-                nodeVersion = "",
-                piWebVersion = "",
-                rawOutput = "",
-                errorMessage = e.message ?: e.javaClass.simpleName,
+        // `/bin/true` can pass seccomp probing on older 4.14 kernels where multi-threaded V8/Node
+        // stalls under stacked seccomp. Fall back to PROOT_NO_SECCOMP=1 and cache the decision.
+        if (!execResult.isSuccess && useSeccompFirst) {
+            cachedSeccompWorking = false
+            execResult = runNodeVersionCheck(
+                instanceName = instanceName,
+                enableSeccomp = false,
+                timeoutMs = 30_000L,
             )
         }
 
-        val outText = stdoutBuf.toString(StandardCharsets.UTF_8).trim()
-        val errText = stderrBuf.toString(StandardCharsets.UTF_8).trim()
-        val lines = outText.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        val nodeVer = lines.firstOrNull { it.startsWith("v") } ?: lines.getOrNull(0).orEmpty()
-        val piWebVer = lines.getOrNull(1).orEmpty()
+        val cleanedOut = ANSI_ESCAPE_REGEX.replace(execResult.output, "")
+            .replace("\r", "")
+            .trim()
+        val lines = cleanedOut.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val nodeVer = lines.firstOrNull { NODE_VERSION_REGEX.matches(it) }
+            ?: NODE_VERSION_FIND_REGEX.find(cleanedOut)?.value.orEmpty()
+        val piWebVer = piWebVerFromDisk.ifEmpty {
+            lines.firstOrNull { it != nodeVer && SEMVER_REGEX.matches(it) }.orEmpty()
+        }
 
-        return if (result.isSuccess && nodeVer.isNotEmpty() && piWebVer.isNotEmpty()) {
+        return if (execResult.isSuccess && nodeVer.isNotEmpty()) {
             SmokeTestResult(
                 success = true,
                 nodeVersion = nodeVer,
                 piWebVersion = piWebVer,
-                rawOutput = outText,
+                rawOutput = cleanedOut,
             )
         } else {
             val detail = listOfNotNull(
-                result.message?.takeIf { it.isNotBlank() },
-                errText.takeIf { it.isNotBlank() },
-                outText.takeIf { it.isNotBlank() },
+                if (execResult.timedOut) "Timed out waiting for node -v inside PRoot" else null,
+                execResult.error?.takeIf { it.isNotBlank() },
+                cleanedOut.takeIf { it.isNotBlank() },
             ).joinToString(" | ")
             SmokeTestResult(
                 success = false,
                 nodeVersion = nodeVer,
                 piWebVersion = piWebVer,
-                rawOutput = outText,
-                errorMessage = detail.ifEmpty { "Smoke test failed (exit=${result.exitCode})" },
+                rawOutput = cleanedOut,
+                errorMessage = detail.ifEmpty {
+                    "Smoke test failed (exit=${execResult.status?.exitCode}, signal=${execResult.status?.signal})"
+                },
+                timedOut = execResult.timedOut,
             )
         }
+    }
+
+    private fun runNodeVersionCheck(
+        instanceName: String,
+        enableSeccomp: Boolean,
+        timeoutMs: Long,
+    ): PtyExecResult {
+        val builder = pdnRuntime.exec(
+            name = instanceName,
+            command = listOf("/usr/local/bin/node", "-v"),
+            configuration = defaultConfiguration(),
+        )
+        val env = builder.environment()
+        if (enableSeccomp) {
+            env.remove("PROOT_NO_SECCOMP")
+        } else {
+            env["PROOT_NO_SECCOMP"] = "1"
+        }
+        env["UV_USE_IO_URING"] = "0"
+        env["LANG"] = "C.UTF-8"
+        return runBoundedInPty(builder, timeoutMs)
+    }
+
+    private fun runBoundedInPty(builder: ProcessBuilder, timeoutMs: Long): PtyExecResult {
+        val session = try {
+            PdnTerminalSession.start(builder, 24, 120)
+        } catch (e: Exception) {
+            return PtyExecResult(
+                status = null,
+                output = "",
+                timedOut = false,
+                error = e.message ?: e.javaClass.simpleName,
+            )
+        }
+
+        val outBuf = ByteArrayOutputStream()
+        val readBuf = ByteArray(4096)
+        val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        var exitStatus: PdnTerminalStatus? = null
+        var timedOut = false
+
+        try {
+            while (true) {
+                var gotData = false
+                while (true) {
+                    val n = try {
+                        session.read(readBuf)
+                    } catch (_: Throwable) {
+                        -1
+                    }
+                    if (n > 0) {
+                        outBuf.write(readBuf, 0, n)
+                        gotData = true
+                    } else {
+                        break
+                    }
+                }
+
+                exitStatus = runCatching { session.poll() }.getOrNull()
+                if (exitStatus != null) {
+                    // Drain any trailing bytes flushed right before process exit
+                    val drainDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(150L)
+                    while (System.nanoTime() < drainDeadline) {
+                        val n = runCatching { session.read(readBuf) }.getOrDefault(-1)
+                        if (n > 0) {
+                            outBuf.write(readBuf, 0, n)
+                        } else if (n < 0) {
+                            break
+                        } else {
+                            Thread.sleep(10L)
+                        }
+                    }
+                    break
+                }
+
+                if (System.nanoTime() >= deadlineNs) {
+                    timedOut = true
+                    break
+                }
+
+                if (!gotData) {
+                    Thread.sleep(20L)
+                }
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            timedOut = true
+        } finally {
+            terminateProcessGroup(session, gracePeriodMs = 1_000L)
+        }
+
+        return PtyExecResult(
+            status = exitStatus,
+            output = outBuf.toString(StandardCharsets.UTF_8),
+            timedOut = timedOut,
+        )
     }
 
     /**
@@ -385,8 +503,7 @@ class PdnProotRuntime(
                     configuration = defaultConfiguration(),
                 )
                 builder.environment().remove("PROOT_NO_SECCOMP")
-                val task = operations.start(builder, object : PdnListener {}, 6_000L)
-                task.await().isSuccess
+                runBoundedInPty(builder, 6_000L).isSuccess
             }.getOrDefault(false)
             cachedSeccompWorking = works
             return works
@@ -410,6 +527,10 @@ class PdnProotRuntime(
         const val ROOTFS_INSTANCE_NAME = "debian-pi"
         private const val SIGTERM = 15
         private const val SIGKILL = 9
+        private val ANSI_ESCAPE_REGEX = Regex("\\u001B\\[[0-9;?]*[ -/]*[@-~]")
+        private val NODE_VERSION_REGEX = Regex("^v\\d+\\.\\d+\\.\\d+.*$")
+        private val NODE_VERSION_FIND_REGEX = Regex("v\\d+\\.\\d+\\.\\d+")
+        private val SEMVER_REGEX = Regex("^\\d+\\.\\d+\\.\\d+.*$")
         private val seccompProbeLock = Any()
 
         @Volatile

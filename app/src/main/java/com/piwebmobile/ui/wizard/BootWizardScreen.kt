@@ -1,7 +1,7 @@
 /**
  * First-launch initialization wizard and engine diagnostic console.
  *
- * Checks ARM64 ABI and free space, downloads/imports Rootfs (supporting `.tar.xz`/`.tar.gz`/`.zip`),
+ * Checks ARM64 ABI and free space, downloads/imports Rootfs (supporting `.tar.xz`/`.tar.gz`/`.tar`),
  * displays smoke-test & Basic Auth status, and provides selectable/copyable logs and errors.
  */
 package com.piwebmobile.ui.wizard
@@ -164,7 +164,7 @@ fun BootWizardScreen(
                             )
                         }
                         Text(
-                            text = "支持直接导入 .tar.xz / .tar.gz，或从 GitHub Actions 下载的产物 .zip（自动解压内部 rootfs-arm64.tar.xz）。",
+                            text = "支持直接导入 .tar.xz / .tar.gz / .tar 格式的 Rootfs 归档文件。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -191,7 +191,7 @@ fun BootWizardScreen(
                                 onClick = { safPicker.launch(arrayOf("*/*")) },
                                 enabled = !isBusy && isArm64,
                             ) {
-                                Text("本地导入 .tar.xz / .zip")
+                                Text("本地导入 .tar.xz")
                             }
                         }
 

@@ -14,6 +14,9 @@
  *   -> prewarm GeckoRuntime & silent HttpOnly Cookie auth -> preload local Pi-Web -> freeze ASCII
  *   stream (3000ms white hold) -> flash all ASCII characters emerald green (260ms)
  *   -> instant cut into the already-loaded Pi-Web workspace.
+ * - On any runtime initialization error: ASCII stream freezes (3000ms white hold) -> all text turns
+ *   crimson red (260ms) -> instant cut into a full-screen scrollable plain-text error log view
+ *   styled like raw.githubusercontent.com (Back returns to the init screen).
  */
 package com.piwebmobile.ui.wizard
 
@@ -26,6 +29,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -56,7 +60,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -104,6 +111,9 @@ import com.piwebmobile.i18n.AppLocale
 import com.piwebmobile.i18n.LocalAppLocale
 import com.piwebmobile.i18n.LocalAppStrings
 import com.piwebmobile.i18n.fmt
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.random.Random
@@ -117,18 +127,27 @@ import kotlinx.coroutines.withTimeoutOrNull
 private val PureBlack = Color(0xFF000000)
 private val PureWhite = Color(0xFFFFFFFF)
 private val StatusGray = Color(0xFF7A7A7A)
+private val ErrorRed = Color(0xFFFF3B30)
 private const val ASCII_WHITE_ARGB = 0xFFFFFFFF.toInt()
 private const val ASCII_EMERALD_ARGB = 0xFF10E878.toInt()
+private const val ASCII_ERROR_RED_ARGB = 0xFFFF3B30.toInt()
 
-// Finale freeze timing: white freeze doubled (3000ms), emerald hold unchanged (260ms)
+// Finale freeze timing: white freeze doubled (3000ms), emerald/red flash hold (260ms)
 private const val FINALE_WHITE_FREEZE_MS = 3_000L
 private const val FINALE_EMERALD_HOLD_MS = 260L
+private const val FINALE_ERROR_RED_HOLD_MS = 260L
+private const val MIN_REQUIRED_FREE_GB = 2.0
+
+private val WIZARD_ANSI_ESCAPE_REGEX = Regex("\\u001B\\[[0-9;?]*[ -/]*[@-~]")
 
 private enum class WizardLaunchPhase {
     IDLE,
     RUNNING,
     FROZEN_WHITE,
     FROZEN_EMERALD,
+    FROZEN_ERROR_WHITE,
+    FROZEN_ERROR_RED,
+    ERROR_LOG,
 }
 
 /**
@@ -254,6 +273,7 @@ fun BootWizardScreen(
     var runId by remember { mutableIntStateOf(0) }
     var smoothProgress by remember { mutableFloatStateOf(0f) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var errorLogReport by remember { mutableStateOf("") }
     var launchFlashActive by remember { mutableStateOf(false) }
 
     val field = remember { WizardAsciiField() }
@@ -427,6 +447,42 @@ fun BootWizardScreen(
         }
     }
 
+    fun buildFullErrorLogReport(
+        summary: String,
+        throwable: Throwable,
+        sourceDesc: String,
+        freeGb: Double?,
+    ): String {
+        val ts = runCatching {
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS Z", Locale.US).format(Date())
+        }.getOrDefault("")
+        val cleanLogs = container.logStore.recentLines.value.map { line ->
+            WIZARD_ANSI_ESCAPE_REGEX.replace(line, "")
+        }
+        return buildString {
+            appendLine("=== Pi-Web Mobile Initialization Error Log ===")
+            if (ts.isNotEmpty()) appendLine("Timestamp : $ts")
+            appendLine("Device    : ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})")
+            appendLine("ABIs      : ${Build.SUPPORTED_ABIS.joinToString()}")
+            if (freeGb != null) appendLine("FreeSpace : ${"%.2f".format(freeGb)} GB")
+            appendLine("Source    : $sourceDesc")
+            appendLine("Stage     : install=${installState.javaClass.simpleName}, engine=${engineStatus.phase}, auth=${authState.javaClass.simpleName}")
+            appendLine()
+            appendLine("--- Error Summary ---")
+            appendLine(summary)
+            appendLine()
+            appendLine("--- Stack Trace ---")
+            appendLine(throwable.stackTraceToString().trimEnd())
+            appendLine()
+            appendLine("--- Engine & Host Logs (${cleanLogs.size} lines) ---")
+            if (cleanLogs.isEmpty()) {
+                appendLine("(no engine logs recorded)")
+            } else {
+                cleanLogs.forEach { appendLine(it) }
+            }
+        }.let { container.authSecretManager.redact(it) }
+    }
+
     // Real automated end-to-end launch orchestration
     LaunchedEffect(runId) {
         if (runId == 0) return@LaunchedEffect
@@ -434,19 +490,35 @@ fun BootWizardScreen(
         launchPhase = WizardLaunchPhase.RUNNING
         smoothProgress = 0.03f
         errorMessage = null
+        errorLogReport = ""
         field.clear()
         frameTick++
 
+        val localUri = selectedLocalUri
+        val trimmedUrl = manifestUrlInput.trim()
+        val sourceDesc = when {
+            localUri != null -> "local:${selectedLocalName ?: localUri}"
+            trimmedUrl.isNotEmpty() -> trimmedUrl
+            else -> "(none)"
+        }
+        var measuredFreeGb: Double? = null
+
         try {
             if (!isArm64) {
-                throw IllegalStateException(
-                    fmt(AppI18n.strings().wizardArchUnsupportedFmt, "abis" to Build.SUPPORTED_ABIS.joinToString()),
-                )
+                errorMessage = fmt(AppI18n.strings().wizardArchUnsupportedFmt, "abis" to Build.SUPPORTED_ABIS.joinToString())
+                launchPhase = WizardLaunchPhase.IDLE
+                return@LaunchedEffect
+            }
+
+            val freeGb = container.rootfsManager.availableStorageBytes() / (1024.0 * 1024.0 * 1024.0)
+            measuredFreeGb = freeGb
+            if (freeGb < MIN_REQUIRED_FREE_GB) {
+                errorMessage = fmt(AppI18n.strings().wizardFreeSpaceFmt, "gb" to "%.2f".format(freeGb))
+                launchPhase = WizardLaunchPhase.IDLE
+                return@LaunchedEffect
             }
 
             // Step 1: Acquire & extract Rootfs if not yet installed (or if user explicitly selected a local archive)
-            val localUri = selectedLocalUri
-            val trimmedUrl = manifestUrlInput.trim()
             val alreadyInstalled = container.rootfsManager.isInstalled()
 
             if (localUri != null) {
@@ -526,9 +598,27 @@ fun BootWizardScreen(
             // Beat 3: Instant cut straight into the already-loaded local Pi-Web workspace
             onReadyContinue()
         } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
             val rawMsg = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
-            errorMessage = fmt(AppI18n.strings().wizardInstallFailedFmt, "message" to rawMsg)
-            launchPhase = WizardLaunchPhase.IDLE
+            val summary = fmt(AppI18n.strings().wizardInstallFailedFmt, "message" to rawMsg)
+            errorMessage = summary
+            errorLogReport = buildFullErrorLogReport(
+                summary = summary,
+                throwable = t,
+                sourceDesc = sourceDesc,
+                freeGb = measuredFreeGb,
+            )
+
+            // Mirror the success finale cadence: freeze -> all text crimson red -> full-screen raw log
+            launchPhase = WizardLaunchPhase.FROZEN_ERROR_WHITE
+            frameTick++
+            delay(FINALE_WHITE_FREEZE_MS)
+
+            launchPhase = WizardLaunchPhase.FROZEN_ERROR_RED
+            frameTick++
+            delay(FINALE_ERROR_RED_HOLD_MS)
+
+            launchPhase = WizardLaunchPhase.ERROR_LOG
         }
     }
 
@@ -562,12 +652,12 @@ fun BootWizardScreen(
                 val p = displayProgress
                 val cols = field.numCols.coerceAtLeast(32)
                 val avgRows = ((field.upperRows + field.lowerRows) * 0.5).coerceAtLeast(12.0)
-                // Base curve preserves early-stage speed; lateBoost doubles peak speed near completion
+                // Base curve starts calm and sparse early, then surges steeply to the same peak
                 val basePeakCharsPerSec = (2.0 * cols * avgRows * 4.2).coerceAtLeast(4_200.0)
                 val basePeakEventsPerSec = basePeakCharsPerSec / 1.35 // Poisson(1.35) mean = 1.35
-                val minEventsPerSec = 7.0
+                val minEventsPerSec = 2.2
                 val ratio = (basePeakEventsPerSec / minEventsPerSec).coerceAtLeast(20.0)
-                val baseEventsPerSec = minEventsPerSec * ratio.pow(p.pow(1.06))
+                val baseEventsPerSec = minEventsPerSec * ratio.pow(p.pow(1.45))
                 val lateBoost = 1.0 + p.pow(2.8) // ~1.00 early -> 2.00 at completion
                 val eventsPerSec = baseEventsPerSec * lateBoost
 
@@ -601,6 +691,20 @@ fun BootWizardScreen(
     }
     val singleCharBuf = remember { CharArray(1) }
 
+    if (launchPhase == WizardLaunchPhase.ERROR_LOG) {
+        BackHandler {
+            launchPhase = WizardLaunchPhase.IDLE
+        }
+        RawErrorLogView(
+            logText = errorLogReport,
+        )
+        return
+    }
+
+    val isErrorRedFlash = launchPhase == WizardLaunchPhase.FROZEN_ERROR_RED
+    val boxTextColor = if (isErrorRedFlash) ErrorRed else PureWhite
+    val statusTextColor = if (isErrorRedFlash) ErrorRed else StatusGray
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -628,10 +732,10 @@ fun BootWizardScreen(
                 val gridWidth = cols * cellWidthPx
                 val startX = (size.width - gridWidth) * 0.5f + cellWidthPx * 0.5f
                 val descent = asciiPaint.fontMetrics.descent
-                asciiPaint.color = if (launchPhase == WizardLaunchPhase.FROZEN_EMERALD) {
-                    ASCII_EMERALD_ARGB
-                } else {
-                    ASCII_WHITE_ARGB
+                asciiPaint.color = when (launchPhase) {
+                    WizardLaunchPhase.FROZEN_EMERALD -> ASCII_EMERALD_ARGB
+                    WizardLaunchPhase.FROZEN_ERROR_RED -> ASCII_ERROR_RED_ARGB
+                    else -> ASCII_WHITE_ARGB
                 }
 
                 drawIntoCanvas { canvas ->
@@ -712,7 +816,7 @@ fun BootWizardScreen(
                 ) {
                     Text(
                         text = s.wizardInitAddress,
-                        color = PureWhite,
+                        color = boxTextColor,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
@@ -725,7 +829,7 @@ fun BootWizardScreen(
                         if (manifestUrlInput.isEmpty()) {
                             Text(
                                 text = s.wizardInitAddressPlaceholder,
-                                color = StatusGray,
+                                color = statusTextColor,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 11.sp,
                                 maxLines = 1,
@@ -744,9 +848,9 @@ fun BootWizardScreen(
                             },
                             enabled = !controlsLocked,
                             singleLine = true,
-                            cursorBrush = SolidColor(PureWhite),
+                            cursorBrush = SolidColor(boxTextColor),
                             textStyle = TextStyle(
-                                color = PureWhite,
+                                color = boxTextColor,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 11.sp,
                             ),
@@ -779,7 +883,7 @@ fun BootWizardScreen(
                     }
                     Text(
                         text = importLabel,
-                        color = PureWhite,
+                        color = boxTextColor,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
@@ -795,8 +899,12 @@ fun BootWizardScreen(
                     label = "wizardStartBg",
                 )
                 val startFg by animateColorAsState(
-                    targetValue = if (launchPhase == WizardLaunchPhase.IDLE) PureBlack else PureWhite,
-                    animationSpec = tween(durationMillis = 120),
+                    targetValue = when {
+                        isErrorRedFlash -> ErrorRed
+                        launchPhase == WizardLaunchPhase.IDLE -> PureBlack
+                        else -> PureWhite
+                    },
+                    animationSpec = tween(durationMillis = if (isErrorRedFlash) 0 else 120),
                     label = "wizardStartFg",
                 )
                 Box(
@@ -855,7 +963,7 @@ fun BootWizardScreen(
                 ) {
                     Text(
                         text = "${s.wizardInitLanguage} · ${currentLocale.nativeLabel}",
-                        color = PureWhite,
+                        color = boxTextColor,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
@@ -865,7 +973,7 @@ fun BootWizardScreen(
                     )
                     Text(
                         text = if (languageExpanded) "−" else "+",
-                        color = PureWhite,
+                        color = boxTextColor,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 13.sp,
                         modifier = Modifier.align(Alignment.CenterEnd),
@@ -945,7 +1053,7 @@ fun BootWizardScreen(
                         val errCopy = errorMessage
                         Text(
                             text = line,
-                            color = StatusGray,
+                            color = statusTextColor,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 9.sp,
                             lineHeight = 11.sp,
@@ -1020,5 +1128,39 @@ private fun PiCodingAgentMark(modifier: Modifier = Modifier) {
         // Pure white official pi-coding-agent silhouette
         drawPath(path = mainPath, color = PureWhite)
         drawRect(color = PureWhite, topLeft = legTopLeft, size = legSize)
+    }
+}
+
+/**
+ * Full-screen scrollable plain-text error log view styled like a browser rendering
+ * `raw.githubusercontent.com` (`<pre>` monospace text directly on a clean canvas with
+ * zero chrome/toolbars, native text selection, and system Back returning to the init page).
+ */
+@Composable
+private fun RawErrorLogView(
+    logText: String,
+) {
+    val verticalScroll = rememberScrollState()
+    SelectionContainer(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(PureWhite)
+            .navigationBarsPadding(),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(verticalScroll)
+                .padding(8.dp),
+        ) {
+            Text(
+                text = logText,
+                color = PureBlack,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                softWrap = true,
+            )
+        }
     }
 }

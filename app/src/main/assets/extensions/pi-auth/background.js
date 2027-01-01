@@ -108,6 +108,16 @@ async function handleNativeMessage(message) {
     return;
   }
 
+  if (message.type === "setUserScript") {
+    const code = typeof message.code === "string" ? message.code : "";
+    try {
+      if (browser.storage && browser.storage.local) {
+        await browser.storage.local.set({ pi_mobile_user_script: code });
+      }
+    } catch (_) {}
+    return;
+  }
+
   if (message.type === "ping") {
     postSafe({ type: "pong", requestId: message.requestId || null });
   }

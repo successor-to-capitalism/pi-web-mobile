@@ -86,6 +86,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             // Parallel cold-boot pre-warming: GeckoRuntime + DataStore tabs + EngineService
+            container.geckoRuntimeHolder.syncUserScript(container.userScriptManager.currentScript())
             container.webTabManager.preloadPersistedTabs()
             container.geckoRuntimeHolder.getOrCreateRuntime()
             EngineService.start(this)

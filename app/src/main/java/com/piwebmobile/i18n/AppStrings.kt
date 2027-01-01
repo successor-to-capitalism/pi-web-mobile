@@ -79,7 +79,17 @@ interface AppStrings {
     val cdActionsMenu: String
     val actionSplit: String
     val actionTerminal: String
+    val actionUserScript: String
     val actionSettings: String
+
+    // UserScriptScreen
+    val userScriptTitle: String
+    val userScriptPlaceholder: String
+    val userScriptAutoSavedHint: String
+    val userScriptResetDefaultBtn: String
+    val userScriptResetDialogTitle: String
+    val userScriptResetDialogText: String
+    val userScriptResetDoneToast: String
     val actionNewTab: String
     val actionReload: String
     val actionRestartEngine: String

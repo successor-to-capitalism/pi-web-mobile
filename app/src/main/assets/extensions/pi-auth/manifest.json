@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "Pi-Web Mobile Auto Auth & Bridge",
-  "version": "0.6.0",
-  "description": "Built-in GeckoView extension for silent PI_WEB_PASSWORD HttpOnly cookie injection, 401 auto-reauth, live user-message tab label bridge, CSS web zoom sync, bidirectional theme sync, and session-row menu bridge on 127.0.0.1:30141.",
+  "version": "0.7.0",
+  "description": "Built-in GeckoView extension for silent PI_WEB_PASSWORD HttpOnly cookie injection, 401 auto-reauth, live user-message tab label bridge, CSS web zoom sync, bidirectional theme sync, single-userscript injection, and session-row menu bridge.",
   "browser_specific_settings": {
     "gecko": {
       "id": "pi-auth@piwebmobile.local"
@@ -13,13 +13,20 @@
     "nativeMessagingFromContent",
     "geckoViewAddons",
     "cookies",
+    "storage",
     "webRequest",
-    "http://127.0.0.1/*"
+    "http://*/*",
+    "https://*/*"
   ],
   "background": {
     "scripts": ["background.js"]
   },
   "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["userscript-runner.js"],
+      "run_at": "document_start"
+    },
     {
       "matches": ["http://127.0.0.1/*"],
       "js": ["zoom-init.js"],

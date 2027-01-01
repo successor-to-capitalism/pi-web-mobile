@@ -98,6 +98,9 @@ class GeckoRuntimeHolder(
     @Volatile
     private var extensionPort: WebExtension.Port? = null
 
+    @Volatile
+    private var pendingUserScript: String? = null
+
     private val _installedExtension = MutableStateFlow<WebExtension?>(null)
     val installedExtension: StateFlow<WebExtension?> = _installedExtension.asStateFlow()
 
@@ -201,6 +204,21 @@ class GeckoRuntimeHolder(
         _authState.value = WebAuthState.Idle
     }
 
+    /**
+     * Pushes the active single-userscript source to `background.js` so it is persisted in
+     * `browser.storage.local` and injected at `document_start` on every web page.
+     */
+    fun syncUserScript(code: String) {
+        pendingUserScript = code
+        val port = extensionPort ?: return
+        val payload = JSONObject()
+            .put("type", "setUserScript")
+            .put("code", code)
+        mainHandler.post {
+            runCatching { port.postMessage(payload) }
+        }
+    }
+
     private fun installAuthExtension(runtime: GeckoRuntime) {
         val messageDelegate = object : WebExtension.MessageDelegate {
             override fun onConnect(port: WebExtension.Port) {
@@ -221,6 +239,15 @@ class GeckoRuntimeHolder(
                     },
                 )
                 extensionPort = port
+                pendingUserScript?.let { code ->
+                    runCatching {
+                        port.postMessage(
+                            JSONObject()
+                                .put("type", "setUserScript")
+                                .put("code", code),
+                        )
+                    }
+                }
                 if (!portReadyDeferred.isCompleted) {
                     portReadyDeferred.complete(port)
                 }

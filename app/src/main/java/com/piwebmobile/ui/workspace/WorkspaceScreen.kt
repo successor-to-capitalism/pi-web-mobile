@@ -74,6 +74,7 @@ import com.piwebmobile.ui.theme.AppThemePreference
 import com.piwebmobile.ui.theme.PiWebPalette
 import com.piwebmobile.ui.theme.PiWebSharpShape
 import com.piwebmobile.ui.theme.piWebSecondaryButtonColors
+import com.piwebmobile.ui.userscript.UserScriptScreen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -81,6 +82,7 @@ enum class WorkspaceSection {
     SPLIT,
     WEB,
     TERMINAL,
+    USER_SCRIPT,
     SETTINGS,
 }
 
@@ -155,6 +157,13 @@ fun WorkspaceScreen(
         )
     }
 
+    // Keep the single user script synced to GeckoView extension storage & active tab caches
+    val userScriptContent by container.userScriptManager.scriptContent.collectAsState()
+    LaunchedEffect(userScriptContent) {
+        container.geckoRuntimeHolder.syncUserScript(userScriptContent)
+        container.webTabManager.setUserScript(userScriptContent)
+    }
+
     // Fall back from SPLIT when rotating back to narrow portrait screen
     LaunchedEffect(supportsSplitScreen) {
         if (!supportsSplitScreen && currentSection == WorkspaceSection.SPLIT) {
@@ -224,7 +233,10 @@ fun WorkspaceScreen(
             expandedPanel = FloatingPanel.NONE
             return@BackHandler
         }
-        if (currentSection == WorkspaceSection.TERMINAL || currentSection == WorkspaceSection.SETTINGS) {
+        if (currentSection == WorkspaceSection.TERMINAL ||
+            currentSection == WorkspaceSection.USER_SCRIPT ||
+            currentSection == WorkspaceSection.SETTINGS
+        ) {
             currentSection = if (supportsSplitScreen) WorkspaceSection.SPLIT else WorkspaceSection.WEB
             return@BackHandler
         }
@@ -414,6 +426,13 @@ fun WorkspaceScreen(
                     )
                 }
 
+                WorkspaceSection.USER_SCRIPT -> {
+                    UserScriptScreen(
+                        container = container,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
                 WorkspaceSection.SETTINGS -> {
                     SettingsScreen(
                         container = container,
@@ -475,7 +494,10 @@ fun WorkspaceScreen(
             },
             onSelectTab = { tabId ->
                 container.webTabManager.selectTab(tabId)
-                if (currentSection == WorkspaceSection.TERMINAL || currentSection == WorkspaceSection.SETTINGS) {
+                if (currentSection == WorkspaceSection.TERMINAL ||
+                    currentSection == WorkspaceSection.USER_SCRIPT ||
+                    currentSection == WorkspaceSection.SETTINGS
+                ) {
                     currentSection = if (supportsSplitScreen) WorkspaceSection.SPLIT else WorkspaceSection.WEB
                 }
             },
@@ -494,7 +516,10 @@ fun WorkspaceScreen(
             onReload = {
                 if (isReadyForWeb) {
                     container.webTabManager.reloadActiveTab()
-                    if (currentSection == WorkspaceSection.TERMINAL || currentSection == WorkspaceSection.SETTINGS) {
+                    if (currentSection == WorkspaceSection.TERMINAL ||
+                        currentSection == WorkspaceSection.USER_SCRIPT ||
+                        currentSection == WorkspaceSection.SETTINGS
+                    ) {
                         currentSection = if (supportsSplitScreen) WorkspaceSection.SPLIT else WorkspaceSection.WEB
                     }
                 } else {

@@ -10,6 +10,7 @@ package com.piwebmobile.app
 
 import android.content.Context
 import com.piwebmobile.browser.GeckoRuntimeHolder
+import com.piwebmobile.browser.UserScriptManager
 import com.piwebmobile.browser.WebDownloadManager
 import com.piwebmobile.browser.WebPromptController
 import com.piwebmobile.browser.WebTabManager
@@ -37,6 +38,7 @@ class AppContainer(context: Context) {
     val pdnCacheDir: File = File(appContext.cacheDir, "pdn")
 
     val preferencesStore: PreferencesStore = PreferencesStore(appContext)
+    val userScriptManager: UserScriptManager = UserScriptManager(appContext)
     val authSecretManager: AuthSecretManager = AuthSecretManager(appContext)
     val logStore: EngineLogStore = EngineLogStore(authSecretManager)
 

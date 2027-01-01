@@ -52,6 +52,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Language
@@ -564,6 +565,12 @@ private fun ActionsVerticalColumn(
                 label = s.actionTerminal,
                 selected = currentSection == WorkspaceSection.TERMINAL,
                 onClick = { onSelectSection(WorkspaceSection.TERMINAL) },
+            )
+            CompactActionRow(
+                icon = Icons.Default.Code,
+                label = s.actionUserScript,
+                selected = currentSection == WorkspaceSection.USER_SCRIPT,
+                onClick = { onSelectSection(WorkspaceSection.USER_SCRIPT) },
             )
             CompactActionRow(
                 icon = Icons.Default.Settings,

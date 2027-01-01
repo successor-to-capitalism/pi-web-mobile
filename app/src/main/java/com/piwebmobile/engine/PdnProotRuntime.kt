@@ -199,6 +199,11 @@ class PdnProotRuntime(
         if (varDir.isDirectory && !Files.isSymbolicLink(varDir.toPath())) {
             deleteDirContentsNoFollow(File(varDir, "tmp"))
         }
+        // Remove any leftover staging bundle from an interrupted PRoot export
+        val staleExportBundle = File(root, BUNDLED_HOST_DATA_DIR)
+        if (Files.exists(staleExportBundle.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            deleteRecursivelyNoFollow(staleExportBundle)
+        }
     }
 
     private fun deleteDirContentsNoFollow(dir: File) {
@@ -765,6 +770,10 @@ class PdnProotRuntime(
 
     companion object {
         const val ROOTFS_INSTANCE_NAME = "debian-pi"
+        const val BUNDLED_HOST_DATA_DIR = ".pi-mobile-export"
+        const val BUNDLED_MANIFEST_NAME = "bundle.json"
+        const val BUNDLED_WORKSPACE_TAR = "workspace.tar"
+        const val BUNDLED_PI_AGENT_TAR = "pi-agent.tar"
         private const val SIGTERM = 15
         private const val SIGKILL = 9
         private val NODE_MAJOR_REGEX = Regex("""#define\s+NODE_MAJOR_VERSION\s+(\d+)""")

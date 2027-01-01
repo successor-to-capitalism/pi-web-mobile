@@ -4,8 +4,11 @@
  * Key responsibilities:
  * - Fetches `manifest.json`, resumes downloads via HTTP `Range`, and delegates SHA-256 verification
  *   directly to native C `pdn` (single pass, no redundant Java hash).
- * - Supports `.tar.zst` (fast Zstd), `.tar.xz`, `.tar.gz`, and `.tar` archives via proven
- *   `PdnOperations.run(installCustomArchive(...))` with structured `PDN_EVENT_FILE` progress.
+ * - Supports `.tar.zst` (fast Zstd), `.tar.xz`, `.tar.gz`, and `.tar` archives:
+ *   - Online manifest installs use `pdn install custom` (native SHA-256 verification).
+ *   - Local SAF imports (including exported PRoot backups from `pdn backup`) use `pdn restore`,
+ *     which supports all 4 formats, automatically rebases PRoot `.l2s.*` hardlink symlinks across
+ *     installs/devices, raises the extraction cap to 64 GiB, and avoids duplicate staging copies.
  * - Falls back to `org.tukaani.xz.XZInputStream` -> plain tar if native libarchive hits `archive_corrupt` on XZ.
  * - Upgrades atomically via `debian-pi-next` staging + disk binary check + `debian-pi-rollback`.
  */
@@ -28,6 +31,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +45,18 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.tukaani.xz.XZInputStream
+
+data class BundledHostDataRestore(
+    val workspaceRestored: Boolean = false,
+    val workspaceFiles: Int = 0,
+    val piAgentRestored: Boolean = false,
+    val piAgentFiles: Int = 0,
+) {
+    val hasAny: Boolean
+        get() = workspaceRestored || piAgentRestored
+}
 
 @Serializable
 data class RootfsManifest(
@@ -97,6 +112,15 @@ class RootfsManager(
 
     private val _state = MutableStateFlow<RootfsInstallState>(RootfsInstallState.Idle)
     val state: StateFlow<RootfsInstallState> = _state.asStateFlow()
+
+    @Volatile
+    private var lastBundledRestore: BundledHostDataRestore? = null
+
+    fun consumeLastBundledRestore(): BundledHostDataRestore? {
+        val current = lastBundledRestore
+        lastBundledRestore = null
+        return current
+    }
 
     fun isInstalled(): Boolean = runtime.isRootfsInstalled()
 
@@ -236,6 +260,7 @@ class RootfsManager(
                 archiveKind = kind,
                 expectedSha256 = validatedSha,
                 rootfsVersion = versionLabel,
+                useRestoreProtocol = true,
                 onBeforeSwapStopEngine = onBeforeSwapStopEngine,
             )
             _state.value = RootfsInstallState.Ready(meta)
@@ -443,6 +468,7 @@ class RootfsManager(
         rootfsVersion: String,
         manifestNodeVersion: String = "",
         manifestPiWebVersion: String = "",
+        useRestoreProtocol: Boolean = false,
         onBeforeSwapStopEngine: suspend () -> Unit,
     ): InstalledRootfsMeta {
         runtime.ensureHostDirectories()
@@ -453,10 +479,15 @@ class RootfsManager(
         cleanupInstanceIfExists(STAGING_INSTANCE_NAME)
         cleanupInstanceIfExists(ROLLBACK_INSTANCE_NAME)
 
+        val modeLabel = if (useRestoreProtocol) "pdn restore" else "pdn install"
         _state.value = RootfsInstallState.Extracting("extracting", "Extracting ARM64 Debian rootfs...")
-        logStore.appendHostLog("Extracting $archiveKind rootfs into instance '$stagingAlias' via pdn...")
+        logStore.appendHostLog("Extracting $archiveKind rootfs into instance '$stagingAlias' via $modeLabel...")
 
-        var installResult = runPdnInstallArchive(stagingAlias, archiveFile, expectedSha256)
+        var installResult = if (useRestoreProtocol) {
+            runPdnRestoreArchive(stagingAlias, archiveFile)
+        } else {
+            runPdnInstallArchive(stagingAlias, archiveFile, expectedSha256)
+        }
 
         if (!installResult.isSuccess &&
             installResult.code == "archive_corrupt" &&
@@ -472,7 +503,11 @@ class RootfsManager(
             try {
                 decompressXzToPlainTar(archiveFile, fallbackTar)
                 _state.value = RootfsInstallState.Extracting("extracting", "Extracting plain tar rootfs...")
-                installResult = runPdnInstallArchive(stagingAlias, fallbackTar, null)
+                installResult = if (useRestoreProtocol) {
+                    runPdnRestoreArchive(stagingAlias, fallbackTar)
+                } else {
+                    runPdnInstallArchive(stagingAlias, fallbackTar, null)
+                }
             } finally {
                 runCatching { fallbackTar.delete() }
             }
@@ -566,6 +601,10 @@ class RootfsManager(
             runtime.ensureGuestNetworkFiles(PdnProotRuntime.ROOTFS_INSTANCE_NAME)
         }
 
+        // Auto-detect and restore optional bundled host data (/workspace and/or ~/.pi/agent)
+        // embedded by the app's "Export Full PRoot Environment" feature.
+        lastBundledRestore = restoreBundledHostDataIfPresent(runtime.defaultRootfsDir)
+
         val meta = InstalledRootfsMeta(
             rootfsVersion = rootfsVersion,
             piWebVersion = detectedPiWebVersion,
@@ -577,32 +616,139 @@ class RootfsManager(
         return meta
     }
 
+    private suspend fun restoreBundledHostDataIfPresent(rootfsDir: File): BundledHostDataRestore? {
+        val bundleDir = File(rootfsDir, PdnProotRuntime.BUNDLED_HOST_DATA_DIR)
+        if (!bundleDir.exists() || Files.isSymbolicLink(bundleDir.toPath()) || !bundleDir.isDirectory) {
+            return null
+        }
+
+        val workspaceTar = File(bundleDir, PdnProotRuntime.BUNDLED_WORKSPACE_TAR)
+        val piAgentTar = File(bundleDir, PdnProotRuntime.BUNDLED_PI_AGENT_TAR)
+        var workspaceRestored = false
+        var workspaceFiles = 0
+        var piAgentRestored = false
+        var piAgentFiles = 0
+
+        try {
+            if (workspaceTar.isFile && !Files.isSymbolicLink(workspaceTar.toPath())) {
+                _state.value = RootfsInstallState.Extracting(
+                    "restoring-data",
+                    AppI18n.strings().rootfsRestoringBundledWorkspace,
+                )
+                if (!runtime.workspaceDir.isDirectory) runtime.workspaceDir.mkdirs()
+                workspaceFiles = extractPlainTarSafely(workspaceTar, runtime.workspaceDir)
+                workspaceRestored = true
+                logStore.appendHostLog("Auto-restored bundled /workspace from archive ($workspaceFiles files).")
+            }
+
+            if (piAgentTar.isFile && !Files.isSymbolicLink(piAgentTar.toPath())) {
+                _state.value = RootfsInstallState.Extracting(
+                    "restoring-data",
+                    AppI18n.strings().rootfsRestoringBundledPiAgent,
+                )
+                if (!runtime.piAgentDir.isDirectory) runtime.piAgentDir.mkdirs()
+                piAgentFiles = extractPlainTarSafely(piAgentTar, runtime.piAgentDir)
+                piAgentRestored = true
+                logStore.appendHostLog("Auto-restored bundled ~/.pi/agent from archive ($piAgentFiles files).")
+            }
+        } finally {
+            runCatching { bundleDir.deleteRecursively() }
+        }
+
+        val result = BundledHostDataRestore(
+            workspaceRestored = workspaceRestored,
+            workspaceFiles = workspaceFiles,
+            piAgentRestored = piAgentRestored,
+            piAgentFiles = piAgentFiles,
+        )
+        return if (result.hasAny) result else null
+    }
+
+    private suspend fun extractPlainTarSafely(tarFile: File, destDir: File): Int {
+        val destCanon = destDir.canonicalFile
+        val destPrefix = destCanon.path.trimEnd(File.separatorChar) + File.separatorChar
+        var filesCount = 0
+        TarArchiveInputStream(BufferedInputStream(FileInputStream(tarFile), 64 * 1024)).use { tis ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val entry = tis.nextEntry ?: break
+                if (entry.isSymbolicLink || entry.isLink) continue
+                val cleaned = entry.name.replace('\\', '/').trimStart('/')
+                if (cleaned.isEmpty()) continue
+                val target = File(destCanon, cleaned).canonicalFile
+                if (target != destCanon && !target.path.startsWith(destPrefix)) {
+                    throw IOException("Blocked unsafe bundled archive entry: ${entry.name}")
+                }
+                if (entry.isDirectory) {
+                    target.mkdirs()
+                } else if (entry.isFile) {
+                    target.parentFile?.mkdirs()
+                    BufferedOutputStream(FileOutputStream(target), 64 * 1024).use { out ->
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val n = tis.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                        }
+                    }
+                    if ((entry.mode and 0x40) != 0) {
+                        runCatching { target.setExecutable(true, false) }
+                    }
+                    filesCount++
+                }
+            }
+        }
+        return filesCount
+    }
+
     private fun runPdnInstallArchive(
         alias: String,
         archiveFile: File,
         sha256: String?,
     ) = runtime.operations.run(
         runtime.pdnRuntime.installCustomArchive(alias, archiveFile, sha256),
-        object : PdnListener {
-            override fun onEvent(event: PdnEvent) {
-                val stage = event.stage ?: event.type ?: "extracting"
-                val detail = event.message ?: ""
-                if (stage == "verifying") {
-                    _state.value = RootfsInstallState.Verifying("Verifying SHA-256...")
-                } else {
+        createExtractionListener(),
+    )
+
+    private fun runPdnRestoreArchive(
+        alias: String,
+        archiveFile: File,
+    ) = runtime.operations.run(
+        runtime.pdnRuntime.restore(alias, archiveFile),
+        createExtractionListener(),
+    )
+
+    private fun createExtractionListener(): PdnListener = object : PdnListener {
+        private var lastEmitMs = 0L
+
+        override fun onEvent(event: PdnEvent) {
+            val stage = event.stage ?: event.type ?: "extracting"
+            val processed = event.current
+            val detail = when {
+                !event.message.isNullOrBlank() -> event.message!!
+                processed != null && processed > 0L -> "%.1f MB".format(processed / (1024.0 * 1024.0))
+                else -> ""
+            }
+            if (stage == "verifying") {
+                _state.value = RootfsInstallState.Verifying("Verifying SHA-256...")
+            } else {
+                val now = System.currentTimeMillis()
+                if (processed == null || now - lastEmitMs >= 150L) {
+                    lastEmitMs = now
                     _state.value = RootfsInstallState.Extracting(stage, detail)
                 }
             }
+        }
 
-            override fun onStdout(data: ByteArray) {
-                logStore.appendRaw(data)
-            }
+        override fun onStdout(data: ByteArray) {
+            logStore.appendRaw(data)
+        }
 
-            override fun onStderr(data: ByteArray) {
-                logStore.appendRaw(data)
-            }
-        },
-    )
+        override fun onStderr(data: ByteArray) {
+            logStore.appendRaw(data)
+        }
+    }
 
     private fun cleanupInstanceIfExists(alias: String) {
         val dir = File(runtime.rootfsBaseDir, alias)

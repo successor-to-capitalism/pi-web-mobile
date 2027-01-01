@@ -213,6 +213,20 @@ interface AppStrings {
     val settingsToastOnlineRootfsFailedFmt: String
     val settingsUpdateRootfsOnline: String
     val settingsUpdateRootfsLocal: String
+    val settingsExportRootfsBtn: String
+    val settingsExportRootfsDesc: String
+    val settingsExportRootfsDialogTitle: String
+    val settingsExportRootfsDialogDesc: String
+    val settingsExportRootfsOptWorkspace: String
+    val settingsExportRootfsOptPiAgent: String
+    val settingsExportRootfsOptPiAgentCreds: String
+    val settingsExportRootfsConfirmBtn: String
+    val settingsBusyExportRootfsStopping: String
+    val settingsBusyExportRootfsBundling: String
+    val settingsBusyExportRootfsPackingFmt: String
+    val settingsBusyExportRootfsWritingFmt: String
+    val settingsToastExportRootfsOkFmt: String
+    val settingsToastExportRootfsFailedFmt: String
     val settingsBackToWorkspace: String
     val settingsDeleteDialogTitle: String
     val settingsDeleteDialogTextFmt: String
@@ -278,6 +292,9 @@ interface AppStrings {
     val rootfsHeaderDiagFmt: String
     val rootfsDecompressingXz: String
     val rootfsMissingBinaries: String
+    val rootfsRestoringBundledWorkspace: String
+    val rootfsRestoringBundledPiAgent: String
+    val rootfsBundledDataRestoredFmt: String
     val transferImportFilesTitle: String
     val transferUnsupportedArchiveFmt: String
     val transferCannotCreateDirFmt: String
@@ -301,6 +318,8 @@ interface AppStrings {
     val transferCannotCreateStaging: String
     val transferCannotReadBackup: String
     val transferRestoreTitle: String
+    val transferExportRootfsTitle: String
+    val transferExportRootfsFailedFmt: String
 }
 
 fun stringsFor(locale: AppLocale): AppStrings = when (locale) {

@@ -87,6 +87,7 @@ class AppContainer(context: Context) {
         workspaceDir = workspaceDir,
         piAgentDir = piAgentDir,
         logStore = logStore,
+        prootRuntime = prootRuntime,
     )
 
     val keepAliveHelper: KeepAliveHelper = KeepAliveHelper(

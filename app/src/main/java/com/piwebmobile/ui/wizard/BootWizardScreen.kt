@@ -63,7 +63,10 @@ import com.piwebmobile.ui.theme.PiWebSection
 import com.piwebmobile.ui.theme.PiWebSharpShape
 import com.piwebmobile.ui.theme.piWebSecondaryButtonColors
 import com.piwebmobile.ui.theme.piWebTextFieldColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun BootWizardScreen(
@@ -101,6 +104,19 @@ fun BootWizardScreen(
         Toast.makeText(context, AppI18n.strings().copiedToClipboard, Toast.LENGTH_SHORT).show()
     }
 
+    suspend fun stopAllProotSessionsForRootfsOp() {
+        container.terminalSessionManager.closeAllBashSessionsAndWait()
+        if (EngineStateHolder.status.value.phase != EnginePhase.STOPPED) {
+            EngineService.stop(context)
+            withTimeoutOrNull(12_000L) {
+                EngineStateHolder.status.first {
+                    it.phase == EnginePhase.STOPPED || it.phase == EnginePhase.ERROR
+                }
+            }
+            delay(300L)
+        }
+    }
+
     val safPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
@@ -109,10 +125,22 @@ fun BootWizardScreen(
                 runCatching {
                     container.rootfsManager.installOrUpdateFromSafUri(
                         uri = uri,
-                        onBeforeSwapStopEngine = { EngineService.stop(context) },
+                        onBeforeSwapStopEngine = { stopAllProotSessionsForRootfsOp() },
                     )
                 }.onSuccess {
                     isInstalled = container.rootfsManager.isInstalled()
+                    val bundled = container.rootfsManager.consumeLastBundledRestore()
+                    if (bundled != null && bundled.hasAny) {
+                        val parts = buildList {
+                            if (bundled.workspaceRestored) add("/workspace (${bundled.workspaceFiles})")
+                            if (bundled.piAgentRestored) add("~/.pi/agent (${bundled.piAgentFiles})")
+                        }.joinToString(" · ")
+                        Toast.makeText(
+                            context,
+                            fmt(AppI18n.strings().rootfsBundledDataRestoredFmt, "items" to parts),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
                     EngineService.start(context)
                 }
             }
@@ -202,7 +230,7 @@ fun BootWizardScreen(
                                         runCatching {
                                             container.rootfsManager.installOrUpdateFromManifest(
                                                 manifestUrl = manifestUrlInput,
-                                                onBeforeSwapStopEngine = { EngineService.stop(context) },
+                                                onBeforeSwapStopEngine = { stopAllProotSessionsForRootfsOp() },
                                             )
                                         }.onSuccess {
                                             isInstalled = container.rootfsManager.isInstalled()

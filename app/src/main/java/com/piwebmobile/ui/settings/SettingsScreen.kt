@@ -77,12 +77,14 @@ import com.piwebmobile.data.ScreenOrientationMode
 import com.piwebmobile.engine.EnginePhase
 import com.piwebmobile.engine.EngineService
 import com.piwebmobile.engine.EngineStateHolder
+import com.piwebmobile.engine.PdnProotRuntime
 import com.piwebmobile.engine.RootAuditState
 import com.piwebmobile.engine.RootfsInstallState
 import com.piwebmobile.i18n.AppI18n
 import com.piwebmobile.i18n.LANGUAGE_TAG_AUTO
 import com.piwebmobile.i18n.LocalAppStrings
 import com.piwebmobile.i18n.fmt
+import com.piwebmobile.storage.ProotExportOptions
 import com.piwebmobile.storage.WorkspaceEntryInfo
 import com.piwebmobile.ui.common.LanguageSelectorCard
 import com.piwebmobile.ui.common.ThemeSelectorSection
@@ -93,9 +95,15 @@ import com.piwebmobile.ui.theme.PiWebSection
 import com.piwebmobile.ui.theme.PiWebSharpShape
 import com.piwebmobile.ui.theme.piWebSecondaryButtonColors
 import com.piwebmobile.ui.theme.piWebTextFieldColors
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 private enum class ExportFormat {
     ZIP,
@@ -131,6 +139,12 @@ fun SettingsScreen(
     var busyMessage by remember { mutableStateOf<String?>(null) }
     var includeCredentialsInBackup by rememberSaveable { mutableStateOf(false) }
 
+    var showExportRootfsDialog by rememberSaveable { mutableStateOf(false) }
+    var exportIncludeWorkspace by rememberSaveable { mutableStateOf(false) }
+    var exportIncludePiAgent by rememberSaveable { mutableStateOf(false) }
+    var exportIncludePiAgentCreds by rememberSaveable { mutableStateOf(false) }
+    var pendingProotExportOptions by remember { mutableStateOf(ProotExportOptions()) }
+
     var pendingExportEntry by remember { mutableStateOf<String?>(null) }
     var pendingExportFormat by remember { mutableStateOf(ExportFormat.ZIP) }
     var pendingDeleteEntry by remember { mutableStateOf<String?>(null) }
@@ -160,6 +174,19 @@ fun SettingsScreen(
 
     fun showToast(message: String) {
         Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+    }
+
+    suspend fun stopAllProotSessionsForRootfsOp() {
+        container.terminalSessionManager.closeAllBashSessionsAndWait()
+        if (EngineStateHolder.status.value.phase != EnginePhase.STOPPED) {
+            EngineService.stop(context)
+            withTimeoutOrNull(12_000L) {
+                EngineStateHolder.status.first {
+                    it.phase == EnginePhase.STOPPED || it.phase == EnginePhase.ERROR
+                }
+            }
+            delay(300L)
+        }
     }
 
     // SAF Launchers
@@ -345,21 +372,86 @@ fun SettingsScreen(
             runCatching {
                 container.rootfsManager.installOrUpdateFromSafUri(
                     uri = uri,
-                    onBeforeSwapStopEngine = { EngineService.stop(context) },
+                    onBeforeSwapStopEngine = { stopAllProotSessionsForRootfsOp() },
                 )
             }.onSuccess { meta ->
-                showToast(
-                    fmt(
-                        str.settingsToastRootfsUpdatedFmt,
-                        "version" to meta.rootfsVersion,
-                        "piWeb" to meta.piWebVersion,
-                    ),
+                val bundled = container.rootfsManager.consumeLastBundledRestore()
+                if (bundled != null && bundled.workspaceRestored) {
+                    refreshWorkspaceEntries()
+                }
+                val baseToast = fmt(
+                    str.settingsToastRootfsUpdatedFmt,
+                    "version" to meta.rootfsVersion,
+                    "piWeb" to meta.piWebVersion,
                 )
+                val toastMsg = if (bundled != null && bundled.hasAny) {
+                    val parts = buildList {
+                        if (bundled.workspaceRestored) add("/workspace (${bundled.workspaceFiles})")
+                        if (bundled.piAgentRestored) add("~/.pi/agent (${bundled.piAgentFiles})")
+                    }.joinToString(" · ")
+                    "$baseToast · ${fmt(str.rootfsBundledDataRestoredFmt, "items" to parts)}"
+                } else {
+                    baseToast
+                }
+                showToast(toastMsg)
                 EngineService.start(context)
             }.onFailure {
                 showToast(fmt(str.settingsToastRootfsUpdateFailedFmt, "reason" to it.message))
             }
             busyMessage = null
+        }
+    }
+
+    val exportRootfsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/gzip"),
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val str = AppI18n.strings()
+            val wasEngineActive = EngineStateHolder.status.value.phase != EnginePhase.STOPPED
+            busyMessage = str.settingsBusyExportRootfsStopping
+            try {
+                stopAllProotSessionsForRootfsOp()
+
+                val summary = container.workspaceTransferManager.exportRootfsEnvironment(
+                    destinationUri = uri,
+                    instanceName = PdnProotRuntime.ROOTFS_INSTANCE_NAME,
+                    options = pendingProotExportOptions,
+                    onProgress = { stage, processed, total ->
+                        val curStr = AppI18n.strings()
+                        busyMessage = when {
+                            stage == "bundling" -> curStr.settingsBusyExportRootfsBundling
+                            stage == "writing" && total > 0L -> fmt(
+                                curStr.settingsBusyExportRootfsWritingFmt,
+                                "done" to formatBytes(processed),
+                                "total" to formatBytes(total),
+                            )
+                            else -> fmt(
+                                curStr.settingsBusyExportRootfsPackingFmt,
+                                "size" to formatBytes(processed),
+                            )
+                        }
+                    },
+                )
+                showToast(
+                    fmt(
+                        AppI18n.strings().settingsToastExportRootfsOkFmt,
+                        "size" to formatBytes(summary.bytesProcessed),
+                    ),
+                )
+            } catch (e: Exception) {
+                showToast(
+                    fmt(
+                        AppI18n.strings().settingsToastExportRootfsFailedFmt,
+                        "reason" to (e.message ?: e.javaClass.simpleName),
+                    ),
+                )
+            } finally {
+                busyMessage = null
+                if (wasEngineActive) {
+                    EngineService.start(context)
+                }
+            }
         }
     }
 
@@ -1032,7 +1124,7 @@ fun SettingsScreen(
                                     runCatching {
                                         container.rootfsManager.installOrUpdateFromManifest(
                                             manifestUrl = manifestUrlInput,
-                                            onBeforeSwapStopEngine = { EngineService.stop(context) },
+                                            onBeforeSwapStopEngine = { stopAllProotSessionsForRootfsOp() },
                                         )
                                     }.onSuccess { updated ->
                                         showToast(
@@ -1060,6 +1152,21 @@ fun SettingsScreen(
                         }
                     }
 
+                    Button(
+                        shape = PiWebSharpShape,
+                        colors = piWebSecondaryButtonColors(),
+                        enabled = !isAnyBusy && container.rootfsManager.isInstalled(),
+                        onClick = { showExportRootfsDialog = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(s.settingsExportRootfsBtn)
+                    }
+                    Text(
+                        text = s.settingsExportRootfsDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PiWebPalette.TextMuted,
+                    )
+
                     if (engineStatus.phase == EnginePhase.RUNNING) {
                         TextButton(shape = PiWebSharpShape, onClick = onBackToWeb) {
                             Text(s.settingsBackToWorkspace)
@@ -1070,6 +1177,105 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(64.dp))
             }
         }
+    }
+
+    if (showExportRootfsDialog) {
+        AlertDialog(
+            onDismissRequest = { showExportRootfsDialog = false },
+            shape = PiWebSharpShape,
+            containerColor = PiWebPalette.Bg,
+            title = { Text(s.settingsExportRootfsDialogTitle, color = PiWebPalette.Text) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = s.settingsExportRootfsDialogDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PiWebPalette.TextMuted,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { exportIncludeWorkspace = !exportIncludeWorkspace },
+                    ) {
+                        Checkbox(
+                            checked = exportIncludeWorkspace,
+                            onCheckedChange = { exportIncludeWorkspace = it },
+                        )
+                        Text(
+                            text = s.settingsExportRootfsOptWorkspace,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PiWebPalette.Text,
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                exportIncludePiAgent = !exportIncludePiAgent
+                                if (!exportIncludePiAgent) exportIncludePiAgentCreds = false
+                            },
+                    ) {
+                        Checkbox(
+                            checked = exportIncludePiAgent,
+                            onCheckedChange = {
+                                exportIncludePiAgent = it
+                                if (!it) exportIncludePiAgentCreds = false
+                            },
+                        )
+                        Text(
+                            text = s.settingsExportRootfsOptPiAgent,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PiWebPalette.Text,
+                        )
+                    }
+                    if (exportIncludePiAgent) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 24.dp)
+                                .clickable { exportIncludePiAgentCreds = !exportIncludePiAgentCreds },
+                        ) {
+                            Checkbox(
+                                checked = exportIncludePiAgentCreds,
+                                onCheckedChange = { exportIncludePiAgentCreds = it },
+                            )
+                            Text(
+                                text = s.settingsExportRootfsOptPiAgentCreds,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PiWebPalette.TextMuted,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    shape = PiWebSharpShape,
+                    onClick = {
+                        showExportRootfsDialog = false
+                        val opts = ProotExportOptions(
+                            includeWorkspace = exportIncludeWorkspace,
+                            includePiAgent = exportIncludePiAgent,
+                            includePiAgentCredentials = exportIncludePiAgent && exportIncludePiAgentCreds,
+                        )
+                        pendingProotExportOptions = opts
+                        val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                        val suffix = if (opts.includeWorkspace || opts.includePiAgent) "-full" else ""
+                        exportRootfsLauncher.launch("pi-web-proot$suffix-$stamp.tar.gz")
+                    },
+                ) {
+                    Text(s.settingsExportRootfsConfirmBtn)
+                }
+            },
+            dismissButton = {
+                TextButton(shape = PiWebSharpShape, onClick = { showExportRootfsDialog = false }) {
+                    Text(s.cancel)
+                }
+            },
+        )
     }
 
     val deleteTarget = pendingDeleteEntry

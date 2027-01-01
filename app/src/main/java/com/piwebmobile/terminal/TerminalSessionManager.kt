@@ -27,10 +27,12 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class TerminalTabKind {
     ENGINE_LOGS,
@@ -329,6 +331,45 @@ class TerminalSessionManager(
                 _activeSession.value = nextTab.session
             }
             emitSnapshot()
+        }
+    }
+
+    /**
+     * Closes and terminates all interactive PRoot Bash sessions so exclusive rootfs operations
+     * (such as `pdn backup`) can acquire the rootfs flock without `operation_busy` conflicts.
+     */
+    suspend fun closeAllBashSessionsAndWait() {
+        val sessionsToStop = withContext(Dispatchers.Main) {
+            val bashTabs = tabs.filter { it.kind == TerminalTabKind.BASH_SHELL }
+            if (bashTabs.isEmpty()) return@withContext emptyList<TerminalSession>()
+            tabs.removeAll { it.kind == TerminalTabKind.BASH_SHELL }
+            val logsTab = tabs.firstOrNull { it.id == TerminalPoolSnapshot.ENGINE_LOGS_TAB_ID }
+            if (logsTab != null && tabs.none { it.id == activeTabId }) {
+                activeTabId = logsTab.id
+                _activeSession.value = logsTab.session
+            }
+            emitSnapshot()
+            bashTabs.map { it.session }
+        }
+        if (sessionsToStop.isEmpty()) return
+
+        withContext(Dispatchers.IO) {
+            sessionsToStop.forEach { session ->
+                val pid = session.pid
+                if (pid > 1) {
+                    runCatching { PtyNative.signal(pid, 15) }
+                }
+            }
+            delay(450L)
+            sessionsToStop.forEach { session ->
+                val pid = session.pid
+                if (pid > 1 && session.isRunning) {
+                    PdnProotRuntime.terminateTracedChildren(pid, android.system.OsConstants.SIGKILL)
+                    runCatching { PtyNative.signal(pid, 9) }
+                }
+                runCatching { session.finishIfRunning() }
+            }
+            delay(200L)
         }
     }
 

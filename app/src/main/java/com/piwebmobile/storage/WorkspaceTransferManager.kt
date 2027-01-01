@@ -16,8 +16,11 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import com.piwebmobile.engine.EngineLogStore
+import com.piwebmobile.engine.PdnProotRuntime
 import com.piwebmobile.i18n.AppI18n
 import com.piwebmobile.i18n.fmt
+import id.or.oo.pr.engine.PdnEvent
+import id.or.oo.pr.engine.PdnListener
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
@@ -25,6 +28,8 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -37,6 +42,13 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream
+import org.json.JSONObject
+
+data class ProotExportOptions(
+    val includeWorkspace: Boolean = false,
+    val includePiAgent: Boolean = false,
+    val includePiAgentCredentials: Boolean = false,
+)
 
 data class WorkspaceEntryInfo(
     val name: String,
@@ -68,8 +80,177 @@ class WorkspaceTransferManager(
     private val workspaceDir: File,
     private val piAgentDir: File,
     private val logStore: EngineLogStore,
+    private val prootRuntime: PdnProotRuntime,
 ) {
     private val appContext = context.applicationContext
+
+    suspend fun exportRootfsEnvironment(
+        destinationUri: Uri,
+        instanceName: String = PdnProotRuntime.ROOTFS_INSTANCE_NAME,
+        options: ProotExportOptions = ProotExportOptions(),
+        onProgress: (stage: String, processedBytes: Long, totalBytes: Long) -> Unit = { _, _, _ -> },
+    ): TransferSummary = withContext(Dispatchers.IO) {
+        val s = AppI18n.strings()
+        if (!prootRuntime.isRootfsInstalled(instanceName)) {
+            throw IOException(s.rootfsMissingBinaries)
+        }
+        val exportCacheDir = File(appContext.cacheDir, "rootfs-export")
+        if (!exportCacheDir.isDirectory && !exportCacheDir.mkdirs()) {
+            throw IOException(s.transferCannotWriteExport)
+        }
+        // Clean up any stale files from previously aborted exports before packing
+        exportCacheDir.listFiles()?.forEach { runCatching { it.delete() } }
+
+        val rootfsDir = File(prootRuntime.rootfsBaseDir, instanceName)
+        val bundleStageDir = File(rootfsDir, PdnProotRuntime.BUNDLED_HOST_DATA_DIR)
+        runCatching { bundleStageDir.deleteRecursively() }
+
+        val tempBackup = File(exportCacheDir, "proot-export-${System.currentTimeMillis()}.tar.gz")
+        var lastEmitMs = 0L
+        try {
+            logStore.appendHostLog(
+                "Starting full PRoot environment export (instance=$instanceName, " +
+                    "workspace=${options.includeWorkspace}, piAgent=${options.includePiAgent}, " +
+                    "creds=${options.includePiAgentCredentials})...",
+            )
+
+            // Optionally bundle host-mounted /workspace and/or ~/.pi/agent into a clean
+            // `.pi-mobile-export/` staging folder inside the rootfs so `pdn backup` packs
+            // everything into one single re-importable `.tar.gz` without double compression.
+            if (options.includeWorkspace || options.includePiAgent) {
+                onProgress("bundling", 0L, -1L)
+                if (!bundleStageDir.mkdirs()) {
+                    throw IOException(s.transferCannotWriteExport)
+                }
+                var workspaceFiles = 0
+                var piAgentFiles = 0
+
+                if (options.includeWorkspace) {
+                    if (!workspaceDir.isDirectory) workspaceDir.mkdirs()
+                    val wsTar = File(bundleStageDir, PdnProotRuntime.BUNDLED_WORKSPACE_TAR)
+                    val (count, _) = FileOutputStream(wsTar).use { out ->
+                        writePlainTarArchive(
+                            source = workspaceDir,
+                            outputStream = out,
+                            includeRootFolderName = false,
+                            filter = { true },
+                        )
+                    }
+                    workspaceFiles = count
+                    logStore.appendHostLog("Bundled /workspace into export staging ($count files).")
+                }
+
+                if (options.includePiAgent) {
+                    if (!piAgentDir.isDirectory) piAgentDir.mkdirs()
+                    val agentTar = File(bundleStageDir, PdnProotRuntime.BUNDLED_PI_AGENT_TAR)
+                    val (count, _) = FileOutputStream(agentTar).use { out ->
+                        writePlainTarArchive(
+                            source = piAgentDir,
+                            outputStream = out,
+                            includeRootFolderName = false,
+                            filter = { relPath ->
+                                options.includePiAgentCredentials || !isLikelyCredentialPath(relPath)
+                            },
+                        )
+                    }
+                    piAgentFiles = count
+                    logStore.appendHostLog(
+                        "Bundled ~/.pi/agent into export staging ($count files, " +
+                            "creds=${options.includePiAgentCredentials}).",
+                    )
+                }
+
+                val manifestJson = JSONObject()
+                    .put("version", 1)
+                    .put("includeWorkspace", options.includeWorkspace)
+                    .put("workspaceFiles", workspaceFiles)
+                    .put("includePiAgent", options.includePiAgent)
+                    .put("piAgentFiles", piAgentFiles)
+                    .put("includePiAgentCredentials", options.includePiAgent && options.includePiAgentCredentials)
+                    .put("exportedAtEpochMs", System.currentTimeMillis())
+                File(bundleStageDir, PdnProotRuntime.BUNDLED_MANIFEST_NAME)
+                    .writeText(manifestJson.toString(), StandardCharsets.UTF_8)
+            }
+
+            onProgress("backing_up", 0L, -1L)
+
+            val builder = prootRuntime.pdnRuntime.backup(instanceName, tempBackup)
+            val result = prootRuntime.operations.run(
+                builder,
+                object : PdnListener {
+                    override fun onEvent(event: PdnEvent) {
+                        val processed = event.current ?: return
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmitMs >= 150L) {
+                            lastEmitMs = now
+                            onProgress(event.stage ?: "backing_up", processed, event.total ?: -1L)
+                        }
+                    }
+
+                    override fun onStdout(data: ByteArray) {
+                        logStore.appendRaw(data)
+                    }
+
+                    override fun onStderr(data: ByteArray) {
+                        logStore.appendRaw(data)
+                    }
+                },
+            )
+
+            // Clean staged bundle from the live rootfs immediately once pdn backup finishes
+            runCatching { bundleStageDir.deleteRecursively() }
+
+            if (!result.isSuccess || !tempBackup.isFile) {
+                val reason = result.message?.takeIf { it.isNotBlank() }
+                    ?: result.code?.takeIf { it.isNotBlank() }
+                    ?: "exit=${result.exitCode}"
+                throw IOException(fmt(s.transferExportRootfsFailedFmt, "reason" to reason))
+            }
+
+            val totalBytes = tempBackup.length()
+            onProgress("writing", 0L, totalBytes)
+
+            var copied = 0L
+            lastEmitMs = 0L
+            val outStream = appContext.contentResolver.openOutputStream(destinationUri, "wt")
+                ?: appContext.contentResolver.openOutputStream(destinationUri)
+                ?: throw IOException(s.transferCannotWriteExport)
+
+            outStream.use { rawOut ->
+                BufferedOutputStream(rawOut, 128 * 1024).use { out ->
+                    BufferedInputStream(FileInputStream(tempBackup), 128 * 1024).use { input ->
+                        val buf = ByteArray(128 * 1024)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            copied += n
+                            val now = System.currentTimeMillis()
+                            if (now - lastEmitMs >= 150L || copied >= totalBytes) {
+                                lastEmitMs = now
+                                onProgress("writing", copied, totalBytes)
+                            }
+                        }
+                    }
+                    out.flush()
+                }
+            }
+
+            logStore.appendHostLog("Exported full PRoot environment '$instanceName' ($totalBytes bytes).")
+            TransferSummary(
+                title = s.transferExportRootfsTitle,
+                filesCount = 1,
+                bytesProcessed = totalBytes,
+                targetDescription = instanceName,
+            )
+        } finally {
+            runCatching { bundleStageDir.deleteRecursively() }
+            runCatching { tempBackup.delete() }
+            // Also clean any leftover .pdn-backup-* temporary file if backup was interrupted
+            exportCacheDir.listFiles()?.forEach { runCatching { it.delete() } }
+        }
+    }
 
     suspend fun listWorkspaceEntries(): List<WorkspaceEntryInfo> = withContext(Dispatchers.IO) {
         if (!workspaceDir.isDirectory) workspaceDir.mkdirs()
@@ -465,6 +646,57 @@ class WorkspaceTransferManager(
             }
         }
         return files to bytes
+    }
+
+    private suspend fun writePlainTarArchive(
+        source: File,
+        outputStream: OutputStream,
+        includeRootFolderName: Boolean = false,
+        filter: (String) -> Boolean,
+    ): Pair<Int, Long> {
+        var files = 0
+        var bytes = 0L
+        val baseDir = if (includeRootFolderName) (source.parentFile ?: source) else source
+        TarArchiveOutputStream(BufferedOutputStream(outputStream, 64 * 1024)).apply {
+            setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
+            setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX)
+        }.use { tos ->
+            val entries = collectRegularFilesNoSymlink(source)
+            for (file in entries) {
+                currentCoroutineContext().ensureActive()
+                val relPath = file.relativeTo(baseDir).path.replace('\\', '/')
+                if (relPath.isEmpty() || !filter(relPath)) continue
+                val tarEntry = TarArchiveEntry(file, relPath)
+                tos.putArchiveEntry(tarEntry)
+                FileInputStream(file).use { input ->
+                    bytes += input.copyTo(tos, bufferSize = 64 * 1024)
+                }
+                tos.closeArchiveEntry()
+                files++
+            }
+            tos.finish()
+        }
+        return files to bytes
+    }
+
+    private fun collectRegularFilesNoSymlink(root: File): List<File> {
+        if (!root.exists() || Files.isSymbolicLink(root.toPath())) return emptyList()
+        if (root.isFile) return listOf(root)
+        if (!root.isDirectory) return emptyList()
+        val result = mutableListOf<File>()
+        fun walk(dir: File) {
+            dir.listFiles()?.forEach { child ->
+                val path = child.toPath()
+                if (Files.isSymbolicLink(path)) return@forEach
+                if (child.isDirectory) {
+                    walk(child)
+                } else if (child.isFile) {
+                    result.add(child)
+                }
+            }
+        }
+        walk(root)
+        return result
     }
 
     private fun collectFiles(root: File): List<File> {

@@ -34,6 +34,17 @@
     addEventListener("unhandledrejection", (e) => recordErr("bg-rejection", e && e.reason));
   }
 
+  if (b.webRequest) {
+    try {
+      if (!b.webRequest.OnBeforeSendHeadersOptions) {
+        b.webRequest.OnBeforeSendHeadersOptions = {};
+      }
+      if (!b.webRequest.OnHeadersReceivedOptions) {
+        b.webRequest.OnHeadersReceivedOptions = {};
+      }
+    } catch (_) {}
+  }
+
   if (!b.notifications) {
     try {
       b.notifications = {

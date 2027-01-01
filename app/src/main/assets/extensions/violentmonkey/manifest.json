@@ -1,8 +1,8 @@
 {
-  "name": "__MSG_extName__",
+  "name": "Violentmonkey",
   "version": "2.50.0",
   "manifest_version": 2,
-  "description": "__MSG_extDescription__",
+  "description": "An open source userscript manager that supports a lot of browsers",
   "author": "Gerald",
   "homepage_url": "https://violentmonkey.github.io/",
   "icons": {
@@ -10,7 +10,6 @@
     "48": "public/images/icon48.png",
     "128": "public/images/icon128.png"
   },
-  "default_locale": "en",
   "browser_action": {
     "browser_style": true,
     "default_icon": {
@@ -20,7 +19,7 @@
       "48": "public/images/icon48b.png",
       "64": "public/images/icon64b.png"
     },
-    "default_title": "__MSG_extName__",
+    "default_title": "Violentmonkey",
     "default_popup": "popup/index.html"
   },
   "background": {
@@ -56,7 +55,6 @@
     "storage",
     "unlimitedStorage",
     "clipboardWrite",
-    "contextMenus",
     "cookies",
     "nativeMessaging",
     "geckoViewAddons"

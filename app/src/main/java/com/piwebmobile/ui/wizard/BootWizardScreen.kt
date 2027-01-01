@@ -12,7 +12,7 @@
  * - Clicking Start runs the entire pipeline automatically without manual start/enter buttons:
  *   acquire Rootfs (local archive or online manifest) -> verify -> extract -> auto-start EngineService
  *   -> prewarm GeckoRuntime & silent HttpOnly Cookie auth -> preload local Pi-Web -> freeze ASCII
- *   stream (1500ms white hold) -> flash all ASCII characters emerald green (260ms, >5:1 ratio)
+ *   stream (3000ms white hold) -> flash all ASCII characters emerald green (260ms)
  *   -> instant cut into the already-loaded Pi-Web workspace.
  */
 package com.piwebmobile.ui.wizard
@@ -120,8 +120,8 @@ private val StatusGray = Color(0xFF7A7A7A)
 private const val ASCII_WHITE_ARGB = 0xFFFFFFFF.toInt()
 private const val ASCII_EMERALD_ARGB = 0xFF10E878.toInt()
 
-// Finale freeze timing: white freeze >= 5x emerald hold (1500ms / 260ms = 5.77x)
-private const val FINALE_WHITE_FREEZE_MS = 1_500L
+// Finale freeze timing: white freeze doubled (3000ms), emerald hold unchanged (260ms)
+private const val FINALE_WHITE_FREEZE_MS = 3_000L
 private const val FINALE_EMERALD_HOLD_MS = 260L
 
 private enum class WizardLaunchPhase {
@@ -532,12 +532,17 @@ fun BootWizardScreen(
         }
     }
 
-    // High-FPS discrete Poisson ASCII spawner with blistering end-stage hyper-speed
+    // High-FPS discrete Poisson ASCII spawner:
+    // - Smoothly ramps speed on stage transitions (critically-damped 2nd-order tracker, never snaps)
+    // - Early-stage pace stays unchanged; late-stage peak speed is doubled (~8.4 full flushes/sec)
     LaunchedEffect(launchPhase, runId) {
         if (launchPhase != WizardLaunchPhase.RUNNING) return@LaunchedEffect
         val rng = Random(System.nanoTime())
         var lastFrameNs = 0L
         var eventAccumulator = 0.0
+        var displayProgress = smoothProgress.toDouble().coerceIn(0.0, 1.0)
+        var progressVelocity = 0.0
+        val rampOmega = 7.0 // Critically-damped short ramp (~0.55s settle, zero overshoot)
 
         while (launchPhase == WizardLaunchPhase.RUNNING) {
             withFrameNanos { frameNs ->
@@ -548,18 +553,26 @@ fun BootWizardScreen(
                 val dtSec = ((frameNs - lastFrameNs) / 1_000_000_000.0).coerceIn(0.0, 0.05)
                 lastFrameNs = frameNs
 
-                val p = smoothProgress.toDouble().coerceIn(0.0, 1.0)
+                val targetP = smoothProgress.toDouble().coerceIn(0.0, 1.0)
+                val diff = (targetP - displayProgress).coerceAtLeast(0.0)
+                val accel = rampOmega * rampOmega * diff - 2.0 * rampOmega * progressVelocity
+                progressVelocity = (progressVelocity + accel * dtSec).coerceAtLeast(0.0)
+                displayProgress = (displayProgress + progressVelocity * dtSec).coerceIn(displayProgress, targetP)
+
+                val p = displayProgress
                 val cols = field.numCols.coerceAtLeast(32)
                 val avgRows = ((field.upperRows + field.lowerRows) * 0.5).coerceAtLeast(12.0)
-                // Ultra-hyper-speed peak: every column flushes ~4.2x per second near completion
-                val peakCharsPerSec = (2.0 * cols * avgRows * 4.2).coerceAtLeast(4_200.0)
-                val peakEventsPerSec = peakCharsPerSec / 1.35 // Poisson(1.35) mean = 1.35
+                // Base curve preserves early-stage speed; lateBoost doubles peak speed near completion
+                val basePeakCharsPerSec = (2.0 * cols * avgRows * 4.2).coerceAtLeast(4_200.0)
+                val basePeakEventsPerSec = basePeakCharsPerSec / 1.35 // Poisson(1.35) mean = 1.35
                 val minEventsPerSec = 7.0
-                val ratio = (peakEventsPerSec / minEventsPerSec).coerceAtLeast(20.0)
-                val eventsPerSec = minEventsPerSec * ratio.pow(p.pow(1.06))
+                val ratio = (basePeakEventsPerSec / minEventsPerSec).coerceAtLeast(20.0)
+                val baseEventsPerSec = minEventsPerSec * ratio.pow(p.pow(1.06))
+                val lateBoost = 1.0 + p.pow(2.8) // ~1.00 early -> 2.00 at completion
+                val eventsPerSec = baseEventsPerSec * lateBoost
 
                 eventAccumulator += eventsPerSec * dtSec
-                val eventsToRun = eventAccumulator.toInt().coerceAtMost(900)
+                val eventsToRun = eventAccumulator.toInt().coerceAtMost(1_800)
                 if (eventsToRun > 0) {
                     eventAccumulator -= eventsToRun
                     var spawnedAny = false

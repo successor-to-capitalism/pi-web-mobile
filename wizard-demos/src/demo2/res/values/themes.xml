@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.WizardDemo" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#071321</item>
+        <item name="android:colorBackground">#071321</item>
+    </style>
+</resources>

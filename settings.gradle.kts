@@ -38,4 +38,3 @@ dependencyResolutionManagement {
 
 rootProject.name = "pi-web-mobile"
 include(":app")
-include(":wizard-demos")

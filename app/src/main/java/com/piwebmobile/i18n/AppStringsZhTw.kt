@@ -99,6 +99,13 @@ internal object AppStringsZhTw : AppStrings {
     override val cdToggleKeyboard: String = "顯示/隱藏鍵盤"
     override val engineLogsReadOnlyToast: String = "Engine Logs 為唯讀日誌，請點右上角 + 新增 Bash 終端機"
 
+    override val wizardInitAddress: String = "位址"
+    override val wizardInitAddressPlaceholder: String = "輸入 Rootfs 清單位址..."
+    override val wizardInitImport: String = "匯入"
+    override val wizardInitStarting: String = "啟動中"
+    override val wizardInitLanguage: String = "語言"
+    override val wizardInitSourceRequired: String = "請輸入有效位址或先匯入本機檔案"
+    override val wizardInitReadyStatus: String = "已就緒 · 127.0.0.1:30141"
     override val wizardTitle: String = "Pi-Web Mobile 初始化與引擎主控台"
     override val wizardStep1Title: String = "1. 執行環境檢查"
     override val wizardArchSupportFmt: String = "架構支援：{status}"

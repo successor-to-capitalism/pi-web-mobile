@@ -2,7 +2,6 @@
 .gradle/
 build/
 app/build/
-wizard-demos/build/
 local.properties
 *.apk
 *.aab
@@ -32,4 +31,3 @@ keystore.properties
 /SHA256SUMS
 /dist-apk/
 /dist-rootfs/
-/dist-wizard-demos/

@@ -99,6 +99,13 @@ internal object AppStringsAr : AppStrings {
     override val cdToggleKeyboard: String = "إظهار/إخفاء لوحة المفاتيح"
     override val engineLogsReadOnlyToast: String = "سجل المحرك للقراءة فقط. اضغط + بالأعلى لفتح طرفية Bash."
 
+    override val wizardInitAddress: String = "العنوان"
+    override val wizardInitAddressPlaceholder: String = "رابط Rootfs manifest..."
+    override val wizardInitImport: String = "استيراد"
+    override val wizardInitStarting: String = "جارٍ التشغيل"
+    override val wizardInitLanguage: String = "اللغة"
+    override val wizardInitSourceRequired: String = "أدخل رابطاً صالحاً أو استورد أرشيفاً محلياً أولاً"
+    override val wizardInitReadyStatus: String = "جاهز · 127.0.0.1:30141"
     override val wizardTitle: String = "إعداد Pi-Web Mobile ووحدة تحكم المحرك"
     override val wizardStep1Title: String = "1. فحص بيئة التشغيل"
     override val wizardArchSupportFmt: String = "دعم المعمارية: {status}"

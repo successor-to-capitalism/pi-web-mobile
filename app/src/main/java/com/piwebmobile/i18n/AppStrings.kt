@@ -111,6 +111,13 @@ interface AppStrings {
     val engineLogsReadOnlyToast: String
 
     // BootWizardScreen
+    val wizardInitAddress: String
+    val wizardInitAddressPlaceholder: String
+    val wizardInitImport: String
+    val wizardInitStarting: String
+    val wizardInitLanguage: String
+    val wizardInitSourceRequired: String
+    val wizardInitReadyStatus: String
     val wizardTitle: String
     val wizardStep1Title: String
     val wizardArchSupportFmt: String

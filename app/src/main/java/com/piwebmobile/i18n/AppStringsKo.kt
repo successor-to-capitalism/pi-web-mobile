@@ -99,6 +99,13 @@ internal object AppStringsKo : AppStrings {
     override val cdToggleKeyboard: String = "키보드 표시/숨기기"
     override val engineLogsReadOnlyToast: String = "Engine Logs는 읽기 전용입니다. 오른쪽 위 + 버튼으로 Bash 터미널을 여세요."
 
+    override val wizardInitAddress: String = "주소"
+    override val wizardInitAddressPlaceholder: String = "Rootfs 매니페스트 URL..."
+    override val wizardInitImport: String = "가져오기"
+    override val wizardInitStarting: String = "시작 중"
+    override val wizardInitLanguage: String = "언어"
+    override val wizardInitSourceRequired: String = "유효한 URL을 입력하거나 로컬 아카이브를 먼저 가져오세요"
+    override val wizardInitReadyStatus: String = "준비 완료 · 127.0.0.1:30141"
     override val wizardTitle: String = "Pi-Web Mobile 초기 설정 및 엔진 콘솔"
     override val wizardStep1Title: String = "1. 실행 환경 확인"
     override val wizardArchSupportFmt: String = "아키텍처 지원: {status}"

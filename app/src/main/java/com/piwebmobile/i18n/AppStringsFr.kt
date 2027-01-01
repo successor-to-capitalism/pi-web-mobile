@@ -99,6 +99,13 @@ internal object AppStringsFr : AppStrings {
     override val cdToggleKeyboard: String = "Afficher/masquer le clavier"
     override val engineLogsReadOnlyToast: String = "Engine Logs est en lecture seule. Touchez + en haut à droite pour ouvrir un terminal Bash."
 
+    override val wizardInitAddress: String = "Adresse"
+    override val wizardInitAddressPlaceholder: String = "URL du manifeste Rootfs..."
+    override val wizardInitImport: String = "Importer"
+    override val wizardInitStarting: String = "Démarrage"
+    override val wizardInitLanguage: String = "Langue"
+    override val wizardInitSourceRequired: String = "Entrez une URL valide ou importez d'abord une archive locale"
+    override val wizardInitReadyStatus: String = "Prêt · 127.0.0.1:30141"
     override val wizardTitle: String = "Configuration Pi-Web Mobile et console moteur"
     override val wizardStep1Title: String = "1. Vérification de l'environnement"
     override val wizardArchSupportFmt: String = "Architecture : {status}"

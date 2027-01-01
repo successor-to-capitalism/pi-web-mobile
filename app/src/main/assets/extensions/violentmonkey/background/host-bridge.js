@@ -124,6 +124,7 @@
         type: "syncResult",
         requestId,
         ok: true,
+        count: 1,
         id: result && result.where ? result.where.id : primaryId,
         errors: result && result.errors ? result.errors : null,
       });

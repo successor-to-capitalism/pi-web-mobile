@@ -331,9 +331,20 @@ class GeckoRuntimeHolder(
             "syncResult" -> {
                 val requestId = json.optString("requestId")
                 val ok = json.optBoolean("ok", false)
+                val skipped = json.optBoolean("skipped", false)
                 val error = json.optString("error", "")
-                if (!ok && error.isNotBlank()) {
-                    logStore.appendHostLog("Violentmonkey script sync error: $error")
+                val errors = json.optString("errors", "")
+                if (!ok) {
+                    logStore.appendHostLog(
+                        "Violentmonkey script sync error: ${error.ifBlank { "unknown" }}",
+                    )
+                } else if (!skipped) {
+                    val count = json.optInt("count", -1)
+                    val id = json.optInt("id", -1)
+                    val suffix = if (errors.isNotBlank() && errors != "null") ", errors=$errors" else ""
+                    logStore.appendHostLog(
+                        "Violentmonkey script synced (count=$count, id=$id$suffix).",
+                    )
                 }
                 if (requestId.isNotBlank()) {
                     val deferred = pendingVmSyncResults.remove(requestId)

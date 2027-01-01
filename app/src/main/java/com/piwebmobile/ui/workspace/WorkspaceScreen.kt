@@ -89,6 +89,7 @@ enum class WorkspaceSection {
 @Composable
 fun WorkspaceScreen(
     container: AppContainer,
+    skipInitialSplash: Boolean = false,
 ) {
     val context = LocalContext.current
     val s = LocalAppStrings.current
@@ -253,7 +254,7 @@ fun WorkspaceScreen(
 
     val isReadyForWeb = engineStatus.phase == EnginePhase.RUNNING && authState is WebAuthState.Authenticated
     val activeUi = tabSnapshot.activeTab
-    var initialWebBootComplete by rememberSaveable { mutableStateOf(false) }
+    var initialWebBootComplete by rememberSaveable { mutableStateOf(skipInitialSplash) }
 
     LaunchedEffect(engineStatus.phase) {
         if (engineStatus.phase == EnginePhase.STARTING || engineStatus.phase == EnginePhase.STOPPED) {

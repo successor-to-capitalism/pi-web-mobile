@@ -143,11 +143,20 @@ class MainActivity : ComponentActivity() {
             val resolvedTokens = PiWebPalettes.tokensFor(currentThemePref, systemDark)
             val layoutDirection = if (currentLocale.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
-            LaunchedEffect(resolvedTokens.isDark, resolvedTokens.bg) {
-                window.setBackgroundDrawable(ColorDrawable(resolvedTokens.bg.toArgb()))
+            var inWorkspace by rememberSaveable { mutableStateOf(rootfsReadyOnBoot) }
+            var enteredFromWizard by rememberSaveable { mutableStateOf(false) }
+
+            LaunchedEffect(inWorkspace, resolvedTokens.isDark, resolvedTokens.bg) {
                 val controller = WindowInsetsControllerCompat(window, window.decorView)
-                controller.isAppearanceLightStatusBars = !resolvedTokens.isDark
-                controller.isAppearanceLightNavigationBars = !resolvedTokens.isDark
+                if (!inWorkspace) {
+                    window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
+                    controller.isAppearanceLightStatusBars = false
+                    controller.isAppearanceLightNavigationBars = false
+                } else {
+                    window.setBackgroundDrawable(ColorDrawable(resolvedTokens.bg.toArgb()))
+                    controller.isAppearanceLightStatusBars = !resolvedTokens.isDark
+                    controller.isAppearanceLightNavigationBars = !resolvedTokens.isDark
+                }
             }
 
             CompositionLocalProvider(
@@ -157,18 +166,20 @@ class MainActivity : ComponentActivity() {
             ) {
                 PiWebMobileTheme(themePreference = currentThemePref) {
                     Surface(
-                        color = resolvedTokens.bg,
-                        contentColor = resolvedTokens.text,
+                        color = if (inWorkspace) resolvedTokens.bg else androidx.compose.ui.graphics.Color.Black,
+                        contentColor = if (inWorkspace) resolvedTokens.text else androidx.compose.ui.graphics.Color.White,
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        var inWorkspace by rememberSaveable { mutableStateOf(rootfsReadyOnBoot) }
                         if (inWorkspace) {
-                            WorkspaceScreen(container = container)
+                            WorkspaceScreen(
+                                container = container,
+                                skipInitialSplash = enteredFromWizard,
+                            )
                         } else {
                             BootWizardScreen(
                                 container = container,
                                 onReadyContinue = {
-                                    container.geckoRuntimeHolder.getOrCreateRuntime()
+                                    enteredFromWizard = true
                                     inWorkspace = true
                                 },
                             )

@@ -157,11 +157,10 @@ fun WorkspaceScreen(
         )
     }
 
-    // Keep the single user script synced to GeckoView extension storage & active tab caches
+    // Keep the single user script synced to built-in official Violentmonkey extension
     val userScriptContent by container.userScriptManager.scriptContent.collectAsState()
     LaunchedEffect(userScriptContent) {
         container.geckoRuntimeHolder.syncUserScript(userScriptContent)
-        container.webTabManager.setUserScript(userScriptContent)
     }
 
     // Fall back from SPLIT when rotating back to narrow portrait screen

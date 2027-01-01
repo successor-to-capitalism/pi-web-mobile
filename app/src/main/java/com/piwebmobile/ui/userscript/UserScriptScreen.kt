@@ -91,7 +91,6 @@ fun UserScriptScreen(
                     onValueChange = { next ->
                         container.userScriptManager.updateScript(next)
                         container.geckoRuntimeHolder.syncUserScript(next)
-                        container.webTabManager.setUserScript(next)
                     },
                     textStyle = TextStyle(
                         fontFamily = FontFamily.Monospace,
@@ -154,7 +153,6 @@ fun UserScriptScreen(
                         showResetDialog = false
                         val restored = container.userScriptManager.resetToDefault()
                         container.geckoRuntimeHolder.syncUserScript(restored)
-                        container.webTabManager.setUserScript(restored)
                         Toast.makeText(
                             context,
                             AppI18n.strings().userScriptResetDoneToast,

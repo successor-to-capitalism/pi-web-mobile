@@ -99,6 +99,9 @@ class GeckoRuntimeHolder(
     private var extensionPort: WebExtension.Port? = null
 
     @Volatile
+    private var vmExtensionPort: WebExtension.Port? = null
+
+    @Volatile
     private var pendingUserScript: String? = null
 
     private val _installedExtension = MutableStateFlow<WebExtension?>(null)
@@ -107,7 +110,11 @@ class GeckoRuntimeHolder(
     @Volatile
     private var portReadyDeferred: CompletableDeferred<WebExtension.Port> = CompletableDeferred()
 
+    @Volatile
+    private var vmPortReadyDeferred: CompletableDeferred<WebExtension.Port> = CompletableDeferred()
+
     private val pendingCookieResults = ConcurrentHashMap<String, CompletableDeferred<Result<Unit>>>()
+    private val pendingVmSyncResults = ConcurrentHashMap<String, CompletableDeferred<Result<Unit>>>()
 
     private val _authState = MutableStateFlow<WebAuthState>(WebAuthState.Idle)
     val authState: StateFlow<WebAuthState> = _authState.asStateFlow()
@@ -151,6 +158,7 @@ class GeckoRuntimeHolder(
             runtimeInstance = runtime
             logStore.appendHostLog("GeckoRuntime created in ${EngineLogStore.formatDuration(runtimeMs)}.")
             installAuthExtension(runtime)
+            installViolentmonkeyExtension(runtime)
             return runtime
         }
     }
@@ -180,6 +188,10 @@ class GeckoRuntimeHolder(
             val injectStartNs = System.nanoTime()
             injectCookieIntoGecko(signedCookie)
             val injectMs = (System.nanoTime() - injectStartNs) / 1_000_000L
+            // Ensure Violentmonkey's single script is committed to its DB before the first page opens
+            pendingUserScript?.let { code ->
+                awaitUserScriptSync(code, timeoutMs = 3_000L)
+            }
             val totalMs = (System.nanoTime() - authStartNs) / 1_000_000L
             _authState.value = WebAuthState.Authenticated
             logStore.appendHostLog(
@@ -205,17 +217,133 @@ class GeckoRuntimeHolder(
     }
 
     /**
-     * Pushes the active single-userscript source to `background.js` so it is persisted in
-     * `browser.storage.local` and injected at `document_start` on every web page.
+     * Pushes the active single-userscript source to the built-in official Violentmonkey
+     * extension (`piViolentmonkey` native port) so Violentmonkey's real runtime parses,
+     * stores, and injects it into every web page.
      */
     fun syncUserScript(code: String) {
         pendingUserScript = code
-        val port = extensionPort ?: return
+        val port = vmExtensionPort ?: return
         val payload = JSONObject()
             .put("type", "setUserScript")
             .put("code", code)
         mainHandler.post {
             runCatching { port.postMessage(payload) }
+        }
+    }
+
+    /**
+     * Best-effort await for Violentmonkey to finish committing [code] into its database
+     * so cold-start page loads immediately receive the script at `document-start`.
+     */
+    private suspend fun awaitUserScriptSync(code: String, timeoutMs: Long) {
+        runCatching {
+            val port = vmExtensionPort ?: withTimeout(timeoutMs) {
+                vmPortReadyDeferred.await()
+            }
+            val requestId = UUID.randomUUID().toString()
+            val deferred = CompletableDeferred<Result<Unit>>()
+            pendingVmSyncResults[requestId] = deferred
+            val payload = JSONObject()
+                .put("type", "setUserScript")
+                .put("requestId", requestId)
+                .put("code", code)
+            mainHandler.post {
+                try {
+                    port.postMessage(payload)
+                } catch (t: Throwable) {
+                    pendingVmSyncResults.remove(requestId)?.complete(Result.failure(t))
+                }
+            }
+            try {
+                withTimeout(timeoutMs) { deferred.await() }
+            } finally {
+                pendingVmSyncResults.remove(requestId)
+            }
+        }
+    }
+
+    private fun installViolentmonkeyExtension(runtime: GeckoRuntime) {
+        val vmMessageDelegate = object : WebExtension.MessageDelegate {
+            override fun onConnect(port: WebExtension.Port) {
+                logStore.appendHostLog("Built-in extension violentmonkey connected native port.")
+                port.setDelegate(
+                    object : WebExtension.PortDelegate {
+                        override fun onPortMessage(message: Any, port: WebExtension.Port) {
+                            handleViolentmonkeyMessage(message)
+                        }
+
+                        override fun onDisconnect(port: WebExtension.Port) {
+                            if (vmExtensionPort === port) {
+                                vmExtensionPort = null
+                                vmPortReadyDeferred = CompletableDeferred()
+                            }
+                            logStore.appendHostLog("Built-in extension violentmonkey native port disconnected.")
+                        }
+                    },
+                )
+                vmExtensionPort = port
+                pendingUserScript?.let { code ->
+                    runCatching {
+                        port.postMessage(
+                            JSONObject()
+                                .put("type", "setUserScript")
+                                .put("code", code),
+                        )
+                    }
+                }
+                if (!vmPortReadyDeferred.isCompleted) {
+                    vmPortReadyDeferred.complete(port)
+                }
+            }
+        }
+
+        runtime.webExtensionController
+            .installBuiltIn(VIOLENTMONKEY_URI)
+            .accept(
+                { ext ->
+                    if (ext != null) {
+                        ext.setMessageDelegate(vmMessageDelegate, VIOLENTMONKEY_NATIVE_APP_ID)
+                        logStore.appendHostLog("Built-in extension violentmonkey installed (v${ext.metaData.version}).")
+                    }
+                },
+                { err ->
+                    val msg = err?.message ?: err?.toString() ?: "unknown error"
+                    logStore.appendHostLog("Failed to install violentmonkey extension: $msg")
+                    if (!vmPortReadyDeferred.isCompleted) {
+                        vmPortReadyDeferred.completeExceptionally(IOException("violentmonkey install failed: $msg"))
+                    }
+                },
+            )
+    }
+
+    private fun handleViolentmonkeyMessage(message: Any) {
+        val json = message as? JSONObject ?: return
+        when (json.optString("type")) {
+            "ready" -> {
+                vmExtensionPort?.let { port ->
+                    if (!vmPortReadyDeferred.isCompleted) {
+                        vmPortReadyDeferred.complete(port)
+                    }
+                }
+            }
+
+            "syncResult" -> {
+                val requestId = json.optString("requestId")
+                val ok = json.optBoolean("ok", false)
+                val error = json.optString("error", "")
+                if (!ok && error.isNotBlank()) {
+                    logStore.appendHostLog("Violentmonkey script sync error: $error")
+                }
+                if (requestId.isNotBlank()) {
+                    val deferred = pendingVmSyncResults.remove(requestId)
+                    if (ok) {
+                        deferred?.complete(Result.success(Unit))
+                    } else {
+                        deferred?.complete(Result.failure(IOException(error.ifBlank { "Violentmonkey sync failed" })))
+                    }
+                }
+            }
         }
     }
 
@@ -239,15 +367,6 @@ class GeckoRuntimeHolder(
                     },
                 )
                 extensionPort = port
-                pendingUserScript?.let { code ->
-                    runCatching {
-                        port.postMessage(
-                            JSONObject()
-                                .put("type", "setUserScript")
-                                .put("code", code),
-                        )
-                    }
-                }
                 if (!portReadyDeferred.isCompleted) {
                     portReadyDeferred.complete(port)
                 }
@@ -403,6 +522,8 @@ class GeckoRuntimeHolder(
         private const val EXTENSION_URI = "resource://android/assets/extensions/pi-auth/"
         private const val EXTENSION_ID = "pi-auth@piwebmobile.local"
         private const val NATIVE_APP_ID = "piAuth"
+        private const val VIOLENTMONKEY_URI = "resource://android/assets/extensions/violentmonkey/"
+        private const val VIOLENTMONKEY_NATIVE_APP_ID = "piViolentmonkey"
         const val TAB_BRIDGE_APP_ID = "piTabBridge"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }

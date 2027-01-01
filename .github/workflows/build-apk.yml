@@ -130,13 +130,18 @@ jobs:
             apk_check="$(ls "${out_dir}"/*.apk | head -n 1)"
             echo "Inspecting lib/ entries in ${apk_check}:"
             unzip -l "$apk_check" | grep -E "lib/.+\.so$" | head -n 30 || true
-            echo "Verifying built-in pi-auth WebExtension assets in ${apk_check}:"
+            echo "Verifying built-in pi-auth & violentmonkey WebExtension assets in ${apk_check}:"
             for required_asset in \
               "assets/extensions/pi-auth/manifest.json" \
               "assets/extensions/pi-auth/background.js" \
-              "assets/extensions/pi-auth/userscript-runner.js" \
               "assets/extensions/pi-auth/zoom-init.js" \
               "assets/extensions/pi-auth/content.js" \
+              "assets/extensions/violentmonkey/manifest.json" \
+              "assets/extensions/violentmonkey/background/gecko-shim.js" \
+              "assets/extensions/violentmonkey/background/index.js" \
+              "assets/extensions/violentmonkey/background/host-bridge.js" \
+              "assets/extensions/violentmonkey/injected.js" \
+              "assets/extensions/violentmonkey/injected-web.js" \
               "assets/userscript/default-user-script.js"; do
               if ! unzip -l "$apk_check" | grep -Fq "$required_asset"; then
                 echo "ERROR: Missing required APK asset in ${apk_check}: $required_asset" >&2

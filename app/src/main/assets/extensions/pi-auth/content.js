@@ -752,14 +752,6 @@ if (window.location.origin === "http://127.0.0.1:30141") {
           } catch (_) {}
         } else if (msg.type === "setWebTheme" && typeof msg.theme === "string" && msg.theme) {
           applyHostTheme(msg.theme, Boolean(msg.reload), Boolean(msg.preferWebIfUnset));
-        } else if (msg.type === "setUserScript" && typeof msg.code === "string") {
-          try {
-            if (typeof window.__piMobileSyncUserScriptCache === "function") {
-              window.__piMobileSyncUserScriptCache(msg.code);
-            } else {
-              window.localStorage.setItem("__pi_mobile_userscript_cache", msg.code);
-            }
-          } catch (_) {}
         } else if (msg.type === "restoreTabViewState" && msg.state) {
           startOneShotRestoration(msg.state);
         }

@@ -189,7 +189,6 @@ class WebTabManager(
     private var webLocaleTag: String = AppI18n.currentLocale().tag
     private var webThemeId: String = AppThemeHolder.currentPreference().id
     private var hasExplicitWebTheme: Boolean = AppThemeHolder.hasExplicitPreference()
-    private var webUserScript: String? = null
     private var pendingPersistRunnable: Runnable? = null
 
     @Volatile
@@ -539,23 +538,6 @@ class WebTabManager(
         }
     }
 
-    /**
-     * Broadcasts the active single-userscript content to all open tabs over `piTabBridge`
-     * so each tab updates its synchronous `localStorage` cache for zero-FOUC reload injection.
-     */
-    fun setUserScript(code: String) {
-        runOnMain {
-            if (webUserScript == code) return@runOnMain
-            webUserScript = code
-            val payload = JSONObject()
-                .put("type", "setUserScript")
-                .put("code", code)
-            tabs.forEach { tab ->
-                runCatching { tab.bridgePort?.postMessage(payload) }
-            }
-        }
-    }
-
     fun goBackActiveTab(): Boolean {
         val tab = tabs.firstOrNull { it.id == activeTabId } ?: return false
         val session = tab.session ?: return false
@@ -709,15 +691,6 @@ class WebTabManager(
                             .put("reload", hasExplicitWebTheme)
                             .put("preferWebIfUnset", !hasExplicitWebTheme),
                     )
-                }
-                webUserScript?.let { code ->
-                    runCatching {
-                        port.postMessage(
-                            JSONObject()
-                                .put("type", "setUserScript")
-                                .put("code", code),
-                        )
-                    }
                 }
                 tab.pendingRestoreState?.let { state ->
                     tab.pendingRestoreState = null

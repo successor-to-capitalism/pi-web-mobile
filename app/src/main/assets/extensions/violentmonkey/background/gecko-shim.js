@@ -19,6 +19,21 @@
     hasListener() { return false; },
   });
 
+  // Capture any background runtime errors so they can be forwarded to Android host logs
+  const capturedErrors = [];
+  globalThis.__piVmErrors = capturedErrors;
+  const recordErr = (prefix, err) => {
+    try {
+      const msg = err && (err.stack || err.message) ? (err.stack || err.message) : String(err);
+      capturedErrors.push(prefix + ": " + msg);
+      if (capturedErrors.length > 20) capturedErrors.shift();
+    } catch (_) {}
+  };
+  if (typeof addEventListener === "function") {
+    addEventListener("error", (e) => recordErr("bg-error", (e && (e.error || e.message)) || e));
+    addEventListener("unhandledrejection", (e) => recordErr("bg-rejection", e && e.reason));
+  }
+
   if (!b.notifications) {
     try {
       b.notifications = {

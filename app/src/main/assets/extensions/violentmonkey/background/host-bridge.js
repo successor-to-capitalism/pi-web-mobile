@@ -164,7 +164,11 @@
         port = null;
         setTimeout(connectNativePort, nextReconnectDelay());
       });
-      port.postMessage({ type: "ready" });
+      port.postMessage({
+        type: "ready",
+        hasHandler: typeof (globalThis.handleCommandMessage || window.handleCommandMessage) === "function",
+        errors: Array.isArray(globalThis.__piVmErrors) ? globalThis.__piVmErrors.slice() : [],
+      });
       reconnectAttempt = 0;
     } catch (_) {
       port = null;

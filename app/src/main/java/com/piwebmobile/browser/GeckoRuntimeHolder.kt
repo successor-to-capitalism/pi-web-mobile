@@ -321,6 +321,16 @@ class GeckoRuntimeHolder(
         val json = message as? JSONObject ?: return
         when (json.optString("type")) {
             "ready" -> {
+                val hasHandler = json.optBoolean("hasHandler", true)
+                val bgErrors = json.optJSONArray("errors")
+                if (!hasHandler) {
+                    logStore.appendHostLog("Violentmonkey warning: handleCommandMessage is unavailable.")
+                }
+                if (bgErrors != null && bgErrors.length() > 0) {
+                    for (i in 0 until bgErrors.length()) {
+                        logStore.appendHostLog("Violentmonkey bg error: ${bgErrors.optString(i)}")
+                    }
+                }
                 vmExtensionPort?.let { port ->
                     if (!vmPortReadyDeferred.isCompleted) {
                         vmPortReadyDeferred.complete(port)

@@ -23,10 +23,10 @@ permissions:
 
 jobs:
   # ============================================================================
-  # Active Job: Build the 5 Standalone Geek Initialization Page Demo Debug APKs
+  # Active Job: Build the Standalone Custom Pi Initialization Page Demo APK
   # (Main app build job below is temporarily commented out; do not delete)
   # ============================================================================
-  build-wizard-demos:
+  build-wizard-demo:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -43,63 +43,46 @@ jobs:
         with:
           gradle-version: "9.9.4"
 
-      - name: Build 5 Initialization Page Demo Debug APKs
-        run: >
-          gradle
-          :wizard-demos:assembleDemo1Debug
-          :wizard-demos:assembleDemo2Debug
-          :wizard-demos:assembleDemo3Debug
-          :wizard-demos:assembleDemo4Debug
-          :wizard-demos:assembleDemo5Debug
-          --console=plain --stacktrace
+      - name: Build Pi Init Demo Debug APK
+        run: gradle :wizard-demos:assembleDebug --console=plain --stacktrace
 
-      - name: Collect & Verify 5 Demo Debug APKs
+      - name: Collect & Verify Demo Debug APK
         shell: bash
         run: |
           set -euo pipefail
           out_dir="dist-wizard-demos"
           mkdir -p "$out_dir"
 
-          declare -A DEMO_NAMES=(
-            [demo1]="wizard-demo1-kernel-tty-debug.apk"
-            [demo2]="wizard-demo2-blueprint-cad-debug.apk"
-            [demo3]="wizard-demo3-hardware-deck-debug.apk"
-            [demo4]="wizard-demo4-amber-hud-debug.apk"
-            [demo5]="wizard-demo5-brutalist-matrix-debug.apk"
-          )
-
-          for flavor in demo1 demo2 demo3 demo4 demo5; do
-            src_dir="wizard-demos/build/outputs/apk/${flavor}/debug"
-            echo "Inspecting ${src_dir}:"
-            ls -la "$src_dir" || true
-            apk_file="$(ls "${src_dir}"/*.apk | head -n 1)"
-            if [[ -z "${apk_file:-}" || ! -f "$apk_file" ]]; then
-              echo "ERROR: Missing APK for ${flavor} in ${src_dir}!" >&2
-              exit 1
-            fi
-            cp "$apk_file" "${out_dir}/${DEMO_NAMES[$flavor]}"
-          done
+          src_dir="wizard-demos/build/outputs/apk/debug"
+          echo "Inspecting ${src_dir}:"
+          ls -la "$src_dir" || true
+          apk_file="$(ls "${src_dir}"/*.apk | head -n 1)"
+          if [[ -z "${apk_file:-}" || ! -f "$apk_file" ]]; then
+            echo "ERROR: Missing APK in ${src_dir}!" >&2
+            exit 1
+          fi
+          cp "$apk_file" "${out_dir}/pi-init-demo-debug.apk"
 
           ls -lh "$out_dir/"
           (cd "$out_dir" && sha256sum *.apk > SHA256SUMS)
           cat "${out_dir}/SHA256SUMS"
 
-      - name: Upload 5 Wizard Demo Debug APKs artifact
-        id: upload_wizard_demos
+      - name: Upload Pi Init Demo Debug APK artifact
+        id: upload_wizard_demo
         uses: actions/upload-artifact@v7
         with:
-          name: pi-web-mobile-wizard-demos-debug-arm64
+          name: pi-web-mobile-init-demo-debug-arm64
           path: dist-wizard-demos/
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
 
-      - name: Verify uploaded Wizard Demos artifact ID
+      - name: Verify uploaded Demo artifact ID
         shell: bash
         run: |
-          echo "Uploaded artifact-id=${{ steps.upload_wizard_demos.outputs.artifact-id }}"
-          echo "Uploaded artifact-url=${{ steps.upload_wizard_demos.outputs.artifact-url }}"
-          if [[ -z "${{ steps.upload_wizard_demos.outputs.artifact-id }}" ]]; then
+          echo "Uploaded artifact-id=${{ steps.upload_wizard_demo.outputs.artifact-id }}"
+          echo "Uploaded artifact-url=${{ steps.upload_wizard_demo.outputs.artifact-url }}"
+          if [[ -z "${{ steps.upload_wizard_demo.outputs.artifact-id }}" ]]; then
             echo "ERROR: actions/upload-artifact did not return an artifact-id!" >&2
             exit 1
           fi

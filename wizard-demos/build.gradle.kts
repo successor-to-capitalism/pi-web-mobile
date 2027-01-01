@@ -22,42 +22,9 @@ android {
         }
     }
 
-    flavorDimensions += "demo"
-    productFlavors {
-        create("demo1") {
-            dimension = "demo"
-            applicationIdSuffix = ".demo1"
-            versionNameSuffix = "-demo1-kernel-tty"
-            buildConfigField("int", "DEMO_ID", "1")
-        }
-        create("demo2") {
-            dimension = "demo"
-            applicationIdSuffix = ".demo2"
-            versionNameSuffix = "-demo2-blueprint-cad"
-            buildConfigField("int", "DEMO_ID", "2")
-        }
-        create("demo3") {
-            dimension = "demo"
-            applicationIdSuffix = ".demo3"
-            versionNameSuffix = "-demo3-hardware-synth"
-            buildConfigField("int", "DEMO_ID", "3")
-        }
-        create("demo4") {
-            dimension = "demo"
-            applicationIdSuffix = ".demo4"
-            versionNameSuffix = "-demo4-amber-hud"
-            buildConfigField("int", "DEMO_ID", "4")
-        }
-        create("demo5") {
-            dimension = "demo"
-            applicationIdSuffix = ".demo5"
-            versionNameSuffix = "-demo5-brutalist-circuit"
-            buildConfigField("int", "DEMO_ID", "5")
-        }
-    }
-
     buildTypes {
         debug {
+            applicationIdSuffix = ".debug"
             isMinifyEnabled = false
         }
         release {

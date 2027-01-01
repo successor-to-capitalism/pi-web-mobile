@@ -22,9 +22,13 @@ import com.piwebmobile.engine.RootfsManager
 import com.piwebmobile.storage.WorkspaceTransferManager
 import com.piwebmobile.terminal.TerminalSessionManager
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 class AppContainer(context: Context) {
     val appContext: Context = context.applicationContext
+    val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val rootfsBaseDir: File = File(appContext.filesDir, "linux")
     val rootfsDir: File = File(rootfsBaseDir, PdnProotRuntime.ROOTFS_INSTANCE_NAME)

@@ -162,14 +162,20 @@ fun WorkspaceScreen(
         }
     }
 
-    // Trigger silent HttpOnly cookie authentication as soon as the engine reports RUNNING
+    // Trigger silent HttpOnly cookie authentication as soon as the engine reports RUNNING.
+    // If the engine was previously stopped (e.g. during Rootfs import/update or manual stop),
+    // force-refresh authentication so open GeckoView tabs automatically reload against the new server.
+    var sawEngineStopped by remember { mutableStateOf(false) }
     LaunchedEffect(engineStatus.phase) {
         if (engineStatus.phase == EnginePhase.RUNNING) {
-            val result = container.geckoRuntimeHolder.ensureAuthenticated()
+            val needsReload = sawEngineStopped
+            sawEngineStopped = false
+            val result = container.geckoRuntimeHolder.ensureAuthenticated(forceRefresh = needsReload)
             if (result.isSuccess) {
                 container.webTabManager.initializeAndLoadAfterAuth()
             }
         } else if (engineStatus.phase == EnginePhase.STOPPED) {
+            sawEngineStopped = true
             container.geckoRuntimeHolder.resetAuthState()
         }
     }

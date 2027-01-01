@@ -36,6 +36,9 @@ import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
@@ -49,6 +52,12 @@ data class ProotExportOptions(
     val includePiAgent: Boolean = false,
     val includePiAgentCredentials: Boolean = false,
 )
+
+sealed interface ProotExportState {
+    data object Idle : ProotExportState
+    data class Running(val message: String) : ProotExportState
+    data class Failed(val message: String) : ProotExportState
+}
 
 data class WorkspaceEntryInfo(
     val name: String,
@@ -83,6 +92,13 @@ class WorkspaceTransferManager(
     private val prootRuntime: PdnProotRuntime,
 ) {
     private val appContext = context.applicationContext
+
+    private val _prootExportState = MutableStateFlow<ProotExportState>(ProotExportState.Idle)
+    val prootExportState: StateFlow<ProotExportState> = _prootExportState.asStateFlow()
+
+    fun setProotExportState(state: ProotExportState) {
+        _prootExportState.value = state
+    }
 
     suspend fun exportRootfsEnvironment(
         destinationUri: Uri,

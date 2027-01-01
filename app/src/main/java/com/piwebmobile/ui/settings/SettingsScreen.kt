@@ -9,6 +9,9 @@
  */
 package com.piwebmobile.ui.settings
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -85,6 +88,7 @@ import com.piwebmobile.i18n.LANGUAGE_TAG_AUTO
 import com.piwebmobile.i18n.LocalAppStrings
 import com.piwebmobile.i18n.fmt
 import com.piwebmobile.storage.ProotExportOptions
+import com.piwebmobile.storage.ProotExportState
 import com.piwebmobile.storage.WorkspaceEntryInfo
 import com.piwebmobile.ui.common.LanguageSelectorCard
 import com.piwebmobile.ui.common.ThemeSelectorSection
@@ -133,6 +137,7 @@ fun SettingsScreen(
     val currentThemePref by AppThemeHolder.preference.collectAsState()
     val engineStatus by EngineStateHolder.status.collectAsState()
     val installState by container.rootfsManager.state.collectAsState()
+    val exportState by container.workspaceTransferManager.prootExportState.collectAsState()
     val rootAudit by container.keepAliveHelper.rootAudit.collectAsState()
 
     var entries by remember { mutableStateOf<List<WorkspaceEntryInfo>>(emptyList()) }
@@ -158,9 +163,6 @@ fun SettingsScreen(
     var noProxyInput by remember(settings?.proxy?.noProxy) {
         mutableStateOf(settings?.proxy?.noProxy ?: "127.0.0.1,localhost")
     }
-    var manifestUrlInput by remember(settings?.manifestUrl) {
-        mutableStateOf(settings?.manifestUrl.orEmpty())
-    }
 
     fun refreshWorkspaceEntries() {
         scope.launch {
@@ -174,6 +176,12 @@ fun SettingsScreen(
 
     fun showToast(message: String) {
         Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+    }
+
+    fun copyErrorText(text: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("Rootfs Error", text))
+        showToast(AppI18n.strings().copiedToClipboard)
     }
 
     suspend fun stopAllProotSessionsForRootfsOp() {
@@ -366,9 +374,11 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
+        // Run on process-wide appScope so switching tabs/views or orientation never cancels an active import.
+        container.appScope.launch {
             val str = AppI18n.strings()
-            busyMessage = str.settingsBusyLocalRootfsUpdate
+            val wasEngineActive = EngineStateHolder.status.value.phase != EnginePhase.STOPPED
+            container.workspaceTransferManager.setProotExportState(ProotExportState.Idle)
             runCatching {
                 container.rootfsManager.installOrUpdateFromSafUri(
                     uri = uri,
@@ -376,9 +386,6 @@ fun SettingsScreen(
                 )
             }.onSuccess { meta ->
                 val bundled = container.rootfsManager.consumeLastBundledRestore()
-                if (bundled != null && bundled.workspaceRestored) {
-                    refreshWorkspaceEntries()
-                }
                 val baseToast = fmt(
                     str.settingsToastRootfsUpdatedFmt,
                     "version" to meta.rootfsVersion,
@@ -393,12 +400,26 @@ fun SettingsScreen(
                 } else {
                     baseToast
                 }
-                showToast(toastMsg)
-                EngineService.start(context)
-            }.onFailure {
-                showToast(fmt(str.settingsToastRootfsUpdateFailedFmt, "reason" to it.message))
+                EngineService.start(context.applicationContext)
+                withContext(Dispatchers.Main) {
+                    if (bundled != null && bundled.workspaceRestored) {
+                        refreshWorkspaceEntries()
+                    }
+                    showToast(toastMsg)
+                }
+            }.onFailure { err ->
+                if (wasEngineActive && container.rootfsManager.isInstalled()) {
+                    EngineService.start(context.applicationContext)
+                }
+                withContext(Dispatchers.Main) {
+                    showToast(
+                        fmt(
+                            AppI18n.strings().settingsToastRootfsUpdateFailedFmt,
+                            "reason" to (err.message ?: err.javaClass.simpleName),
+                        ),
+                    )
+                }
             }
-            busyMessage = null
         }
     }
 
@@ -406,20 +427,23 @@ fun SettingsScreen(
         contract = ActivityResultContracts.CreateDocument("application/gzip"),
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
+        val selectedOptions = pendingProotExportOptions
+        container.appScope.launch {
             val str = AppI18n.strings()
             val wasEngineActive = EngineStateHolder.status.value.phase != EnginePhase.STOPPED
-            busyMessage = str.settingsBusyExportRootfsStopping
+            container.workspaceTransferManager.setProotExportState(
+                ProotExportState.Running(str.settingsBusyExportRootfsStopping),
+            )
             try {
                 stopAllProotSessionsForRootfsOp()
 
                 val summary = container.workspaceTransferManager.exportRootfsEnvironment(
                     destinationUri = uri,
                     instanceName = PdnProotRuntime.ROOTFS_INSTANCE_NAME,
-                    options = pendingProotExportOptions,
+                    options = selectedOptions,
                     onProgress = { stage, processed, total ->
                         val curStr = AppI18n.strings()
-                        busyMessage = when {
+                        val msg = when {
                             stage == "bundling" -> curStr.settingsBusyExportRootfsBundling
                             stage == "writing" && total > 0L -> fmt(
                                 curStr.settingsBusyExportRootfsWritingFmt,
@@ -431,25 +455,34 @@ fun SettingsScreen(
                                 "size" to formatBytes(processed),
                             )
                         }
+                        container.workspaceTransferManager.setProotExportState(
+                            ProotExportState.Running(msg),
+                        )
                     },
                 )
-                showToast(
-                    fmt(
-                        AppI18n.strings().settingsToastExportRootfsOkFmt,
-                        "size" to formatBytes(summary.bytesProcessed),
-                    ),
-                )
+                container.workspaceTransferManager.setProotExportState(ProotExportState.Idle)
+                withContext(Dispatchers.Main) {
+                    showToast(
+                        fmt(
+                            AppI18n.strings().settingsToastExportRootfsOkFmt,
+                            "size" to formatBytes(summary.bytesProcessed),
+                        ),
+                    )
+                }
             } catch (e: Exception) {
-                showToast(
-                    fmt(
-                        AppI18n.strings().settingsToastExportRootfsFailedFmt,
-                        "reason" to (e.message ?: e.javaClass.simpleName),
-                    ),
-                )
+                val reason = e.message ?: e.javaClass.simpleName
+                container.workspaceTransferManager.setProotExportState(ProotExportState.Failed(reason))
+                withContext(Dispatchers.Main) {
+                    showToast(
+                        fmt(
+                            AppI18n.strings().settingsToastExportRootfsFailedFmt,
+                            "reason" to reason,
+                        ),
+                    )
+                }
             } finally {
-                busyMessage = null
-                if (wasEngineActive) {
-                    EngineService.start(context)
+                if (wasEngineActive && container.rootfsManager.isInstalled()) {
+                    EngineService.start(context.applicationContext)
                 }
             }
         }
@@ -459,7 +492,36 @@ fun SettingsScreen(
         installState is RootfsInstallState.Downloading ||
         installState is RootfsInstallState.Verifying ||
         installState is RootfsInstallState.Extracting
-    val isAnyBusy = busyMessage != null || isRootfsBusy
+    val isExportBusy = exportState is ProotExportState.Running
+    val isAnyBusy = busyMessage != null || isRootfsBusy || isExportBusy
+
+    val topBusyText = busyMessage
+        ?: (exportState as? ProotExportState.Running)?.message
+        ?: when (val st = installState) {
+            is RootfsInstallState.FetchingManifest -> s.wizardFetchingManifest
+            is RootfsInstallState.Downloading -> if (st.totalBytes > 0L) {
+                val pct = ((st.downloadedBytes.toFloat() / st.totalBytes.toFloat()).coerceIn(0f, 1f) * 100).toInt()
+                fmt(
+                    s.wizardDownloadProgressFmt,
+                    "mode" to (if (st.resumed) s.wizardResumingDownload else s.wizardDownloading),
+                    "done" to "%.1f".format(st.downloadedBytes / (1024.0 * 1024.0)),
+                    "total" to "%.1f".format(st.totalBytes / (1024.0 * 1024.0)),
+                    "percent" to pct,
+                )
+            } else {
+                fmt(
+                    s.wizardDownloadedUnknownFmt,
+                    "done" to "%.1f".format(st.downloadedBytes / (1024.0 * 1024.0)),
+                )
+            }
+            is RootfsInstallState.Verifying -> st.message
+            is RootfsInstallState.Extracting -> fmt(
+                s.wizardExtractingFmt,
+                "stage" to st.stage,
+                "detail" to st.detail,
+            ).trim()
+            else -> null
+        }
 
     Column(
         modifier = Modifier
@@ -475,9 +537,9 @@ fun SettingsScreen(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
-                if (busyMessage != null) {
+                if (topBusyText != null) {
                     PiWebSection(containerColor = PiWebPalette.BgPanel, contentSpacing = 6.dp) {
-                        Text(busyMessage!!, style = MaterialTheme.typography.bodyMedium, color = PiWebPalette.Text)
+                        Text(topBusyText, style = MaterialTheme.typography.bodyMedium, color = PiWebPalette.Text)
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
                 }
@@ -1100,71 +1162,44 @@ fun SettingsScreen(
                         Text(s.settingsUpgradePiWebBtn)
                     }
 
-                    DisableSelection {
-                        OutlinedTextField(
-                            value = manifestUrlInput,
-                            onValueChange = { manifestUrlInput = it },
-                            label = { Text(s.settingsManifestUrlLabel) },
-                            singleLine = true,
-                            shape = PiWebSharpShape,
-                            colors = piWebTextFieldColors(),
-                            enabled = !isAnyBusy,
-                            modifier = Modifier.fillMaxWidth(),
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Button(
+                        shape = PiWebSharpShape,
+                        enabled = !isAnyBusy,
+                        onClick = { importLocalRootfsLauncher.launch(arrayOf("*/*")) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = s.settingsUpdateRootfsLocal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            shape = PiWebSharpShape,
-                            colors = piWebSecondaryButtonColors(),
-                            enabled = !isAnyBusy && manifestUrlInput.trim().startsWith("http"),
-                            onClick = {
-                                scope.launch {
-                                    val str = AppI18n.strings()
-                                    busyMessage = str.settingsBusyOnlineRootfsUpdate
-                                    runCatching {
-                                        container.rootfsManager.installOrUpdateFromManifest(
-                                            manifestUrl = manifestUrlInput,
-                                            onBeforeSwapStopEngine = { stopAllProotSessionsForRootfsOp() },
-                                        )
-                                    }.onSuccess { updated ->
-                                        showToast(
-                                            fmt(str.settingsToastOnlineRootfsOkFmt, "version" to updated.rootfsVersion),
-                                        )
-                                        EngineService.start(context)
-                                    }.onFailure {
-                                        showToast(
-                                            fmt(str.settingsToastOnlineRootfsFailedFmt, "reason" to it.message),
-                                        )
-                                    }
-                                    busyMessage = null
-                                }
-                            },
-                        ) {
-                            Text(s.settingsUpdateRootfsOnline)
-                        }
-                        Button(
-                            shape = PiWebSharpShape,
-                            colors = piWebSecondaryButtonColors(),
-                            enabled = !isAnyBusy,
-                            onClick = { importLocalRootfsLauncher.launch(arrayOf("*/*")) },
-                        ) {
-                            Text(s.settingsUpdateRootfsLocal)
-                        }
                     }
 
                     Button(
                         shape = PiWebSharpShape,
-                        colors = piWebSecondaryButtonColors(),
                         enabled = !isAnyBusy && container.rootfsManager.isInstalled(),
                         onClick = { showExportRootfsDialog = true },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(s.settingsExportRootfsBtn)
+                        Text(
+                            text = s.settingsExportRootfsBtn,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
+
                     Text(
                         text = s.settingsExportRootfsDesc,
                         style = MaterialTheme.typography.bodySmall,
                         color = PiWebPalette.TextMuted,
+                    )
+
+                    SettingsRootfsProgressSection(
+                        installState = installState,
+                        exportState = exportState,
+                        onCopyError = { copyErrorText(it) },
                     )
 
                     if (engineStatus.phase == EnginePhase.RUNNING) {
@@ -1306,6 +1341,124 @@ fun SettingsScreen(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun SettingsRootfsProgressSection(
+    installState: RootfsInstallState,
+    exportState: ProotExportState,
+    onCopyError: (String) -> Unit,
+) {
+    val s = LocalAppStrings.current
+    when (exportState) {
+        is ProotExportState.Running -> {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text(
+                    text = exportState.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PiWebPalette.Text,
+                )
+            }
+        }
+        is ProotExportState.Failed -> {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = fmt(s.settingsToastExportRootfsFailedFmt, "reason" to exportState.message),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                TextButton(shape = PiWebSharpShape, onClick = { onCopyError(exportState.message) }) {
+                    Text(s.wizardCopyError)
+                }
+            }
+        }
+        ProotExportState.Idle -> Unit
+    }
+
+    when (installState) {
+        RootfsInstallState.Idle -> Unit
+        is RootfsInstallState.FetchingManifest -> {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text(s.wizardFetchingManifest, style = MaterialTheme.typography.bodySmall, color = PiWebPalette.Text)
+            }
+        }
+        is RootfsInstallState.Downloading -> {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (installState.totalBytes > 0L) {
+                    val fraction = (installState.downloadedBytes.toFloat() / installState.totalBytes.toFloat())
+                        .coerceIn(0f, 1f)
+                    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                    Text(
+                        text = fmt(
+                            s.wizardDownloadProgressFmt,
+                            "mode" to (if (installState.resumed) s.wizardResumingDownload else s.wizardDownloading),
+                            "done" to "%.1f".format(installState.downloadedBytes / (1024.0 * 1024.0)),
+                            "total" to "%.1f".format(installState.totalBytes / (1024.0 * 1024.0)),
+                            "percent" to (fraction * 100).toInt(),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PiWebPalette.Text,
+                    )
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text(
+                        text = fmt(
+                            s.wizardDownloadedUnknownFmt,
+                            "done" to "%.1f".format(installState.downloadedBytes / (1024.0 * 1024.0)),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PiWebPalette.Text,
+                    )
+                }
+            }
+        }
+        is RootfsInstallState.Verifying -> {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text(installState.message, style = MaterialTheme.typography.bodySmall, color = PiWebPalette.Text)
+            }
+        }
+        is RootfsInstallState.Extracting -> {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text(
+                    text = fmt(
+                        s.wizardExtractingFmt,
+                        "stage" to installState.stage,
+                        "detail" to installState.detail,
+                    ).trim(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PiWebPalette.Text,
+                )
+            }
+        }
+        is RootfsInstallState.Ready -> {
+            Text(
+                text = fmt(
+                    s.wizardInstallReadyFmt,
+                    "version" to installState.meta.rootfsVersion,
+                    "node" to installState.meta.nodeVersion,
+                    "piWeb" to installState.meta.piWebVersion,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        is RootfsInstallState.Failed -> {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = fmt(s.wizardInstallFailedFmt, "message" to installState.message),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                TextButton(shape = PiWebSharpShape, onClick = { onCopyError(installState.message) }) {
+                    Text(s.wizardCopyError)
+                }
+            }
+        }
     }
 }
 

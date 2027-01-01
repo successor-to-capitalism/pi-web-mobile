@@ -32,6 +32,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -473,62 +474,95 @@ class RootfsManager(
     ): InstalledRootfsMeta {
         runtime.ensureHostDirectories()
 
-        val existingRootfs = runtime.defaultRootfsDir.isDirectory
-        val stagingAlias = if (existingRootfs) STAGING_INSTANCE_NAME else PdnProotRuntime.ROOTFS_INSTANCE_NAME
+        val targetAlias = PdnProotRuntime.ROOTFS_INSTANCE_NAME
+        val targetDir = runtime.defaultRootfsDir
+        val rollbackDir = File(runtime.rootfsBaseDir, ROLLBACK_INSTANCE_NAME)
+        var movedExistingToRollback = false
 
+        // Clean any leftover staging/rollback directories from previously interrupted runs
         cleanupInstanceIfExists(STAGING_INSTANCE_NAME)
         cleanupInstanceIfExists(ROLLBACK_INSTANCE_NAME)
 
+        if (targetDir.exists()) {
+            _state.value = RootfsInstallState.Extracting(
+                "stopping",
+                AppI18n.strings().settingsBusyExportRootfsStopping,
+            )
+            logStore.appendHostLog("Stopping engine & terminals before replacing existing Rootfs...")
+            onBeforeSwapStopEngine()
+
+            if (!targetDir.renameTo(rollbackDir)) {
+                throw IOException("Failed to move existing rootfs to rollback directory before import")
+            }
+            movedExistingToRollback = true
+            logStore.appendHostLog("Moved existing Rootfs to '$ROLLBACK_INSTANCE_NAME' (atomic rollback ready).")
+        }
+
         val modeLabel = if (useRestoreProtocol) "pdn restore" else "pdn install"
         _state.value = RootfsInstallState.Extracting("extracting", "Extracting ARM64 Debian rootfs...")
-        logStore.appendHostLog("Extracting $archiveKind rootfs into instance '$stagingAlias' via $modeLabel...")
+        logStore.appendHostLog("Extracting $archiveKind rootfs directly into '$targetAlias' via $modeLabel...")
 
-        var installResult = if (useRestoreProtocol) {
-            runPdnRestoreArchive(stagingAlias, archiveFile)
-        } else {
-            runPdnInstallArchive(stagingAlias, archiveFile, expectedSha256)
-        }
-
-        if (!installResult.isSuccess &&
-            installResult.code == "archive_corrupt" &&
-            archiveKind == DetectedArchiveKind.XZ
-        ) {
-            logStore.appendHostLog(
-                "Native XZ extraction reported archive_corrupt (${installResult.message}); " +
-                    "falling back to XZInputStream -> plain tar...",
-            )
-            cleanupInstanceIfExists(stagingAlias)
-            _state.value = RootfsInstallState.Extracting("decompressing-xz", AppI18n.strings().rootfsDecompressingXz)
-            val fallbackTar = File(downloadCacheDir, "fallback-rootfs.tar")
-            try {
-                decompressXzToPlainTar(archiveFile, fallbackTar)
-                _state.value = RootfsInstallState.Extracting("extracting", "Extracting plain tar rootfs...")
-                installResult = if (useRestoreProtocol) {
-                    runPdnRestoreArchive(stagingAlias, fallbackTar)
-                } else {
-                    runPdnInstallArchive(stagingAlias, fallbackTar, null)
-                }
-            } finally {
-                runCatching { fallbackTar.delete() }
+        try {
+            var installResult = if (useRestoreProtocol) {
+                runPdnRestoreArchive(targetAlias, archiveFile)
+            } else {
+                runPdnInstallArchive(targetAlias, archiveFile, expectedSha256)
             }
-        }
 
-        if (!installResult.isSuccess) {
-            cleanupInstanceIfExists(stagingAlias)
-            throw IOException(
-                "Rootfs extraction failed (${installResult.code}): ${installResult.message}",
+            if (!installResult.isSuccess &&
+                installResult.code == "archive_corrupt" &&
+                archiveKind == DetectedArchiveKind.XZ
+            ) {
+                logStore.appendHostLog(
+                    "Native XZ extraction reported archive_corrupt (${installResult.message}); " +
+                        "falling back to XZInputStream -> plain tar...",
+                )
+                cleanupInstanceIfExists(targetAlias)
+                _state.value = RootfsInstallState.Extracting("decompressing-xz", AppI18n.strings().rootfsDecompressingXz)
+                val fallbackTar = File(downloadCacheDir, "fallback-rootfs.tar")
+                try {
+                    decompressXzToPlainTar(archiveFile, fallbackTar)
+                    _state.value = RootfsInstallState.Extracting("extracting", "Extracting plain tar rootfs...")
+                    installResult = if (useRestoreProtocol) {
+                        runPdnRestoreArchive(targetAlias, fallbackTar)
+                    } else {
+                        runPdnInstallArchive(targetAlias, fallbackTar, null)
+                    }
+                } finally {
+                    runCatching { fallbackTar.delete() }
+                }
+            }
+
+            if (!installResult.isSuccess) {
+                throw IOException(
+                    "Rootfs extraction failed (${installResult.code}): ${installResult.message}",
+                )
+            }
+
+            val meta = finalizeInstalledRootfs(
+                expectedSha256 = expectedSha256.orEmpty(),
+                rootfsVersion = rootfsVersion,
+                manifestNodeVersion = manifestNodeVersion,
+                manifestPiWebVersion = manifestPiWebVersion,
             )
-        }
 
-        return finalizeStagedRootfs(
-            stagingAlias = stagingAlias,
-            existingRootfs = existingRootfs,
-            expectedSha256 = expectedSha256.orEmpty(),
-            rootfsVersion = rootfsVersion,
-            manifestNodeVersion = manifestNodeVersion,
-            manifestPiWebVersion = manifestPiWebVersion,
-            onBeforeSwapStopEngine = onBeforeSwapStopEngine,
-        )
+            if (movedExistingToRollback) {
+                cleanupInstanceIfExists(ROLLBACK_INSTANCE_NAME)
+            }
+            return meta
+        } catch (e: Exception) {
+            if (movedExistingToRollback) {
+                logStore.appendHostLog("Import failed (${e.message}); rolling back previous Rootfs...")
+                cleanupInstanceIfExists(targetAlias)
+                if (rollbackDir.exists() && !targetDir.exists()) {
+                    val restored = rollbackDir.renameTo(targetDir)
+                    logStore.appendHostLog("Rollback of previous Rootfs: ${if (restored) "succeeded" else "failed"}.")
+                }
+            } else {
+                cleanupInstanceIfExists(targetAlias)
+            }
+            throw e
+        }
     }
 
     private suspend fun decompressXzToPlainTar(xzFile: File, tarOut: File) {
@@ -546,60 +580,26 @@ class RootfsManager(
         }
     }
 
-    private suspend fun finalizeStagedRootfs(
-        stagingAlias: String,
-        existingRootfs: Boolean,
+    private suspend fun finalizeInstalledRootfs(
         expectedSha256: String,
         rootfsVersion: String,
         manifestNodeVersion: String = "",
         manifestPiWebVersion: String = "",
-        onBeforeSwapStopEngine: suspend () -> Unit,
     ): InstalledRootfsMeta {
-        if (!runtime.isRootfsInstalled(stagingAlias)) {
-            cleanupInstanceIfExists(stagingAlias)
+        val alias = PdnProotRuntime.ROOTFS_INSTANCE_NAME
+        if (!runtime.isRootfsInstalled(alias)) {
             throw IOException(AppI18n.strings().rootfsMissingBinaries)
         }
 
-        runtime.ensureGuestNetworkFiles(stagingAlias)
-        val detectedNodeVersion = runtime.readInstalledNodeVersion(stagingAlias)
+        runtime.ensureGuestNetworkFiles(alias)
+        val detectedNodeVersion = runtime.readInstalledNodeVersion(alias)
             .ifBlank { manifestNodeVersion }
-        val detectedPiWebVersion = runtime.readInstalledPiWebVersion(stagingAlias)
+        val detectedPiWebVersion = runtime.readInstalledPiWebVersion(alias)
             .ifBlank { manifestPiWebVersion }
         logStore.appendHostLog(
             "Rootfs files verified on disk (Node=${detectedNodeVersion.ifBlank { "unknown" }}, " +
                 "pi-web=${detectedPiWebVersion.ifBlank { "unknown" }}).",
         )
-
-        if (existingRootfs) {
-            logStore.appendHostLog("Stopping running engine for atomic rootfs swap...")
-            onBeforeSwapStopEngine()
-
-            val backupResult = runtime.operations.run(
-                runtime.pdnRuntime.rename(PdnProotRuntime.ROOTFS_INSTANCE_NAME, ROLLBACK_INSTANCE_NAME),
-                object : PdnListener {},
-            )
-            if (!backupResult.isSuccess) {
-                cleanupInstanceIfExists(STAGING_INSTANCE_NAME)
-                throw IOException("Failed to stage rollback backup: ${backupResult.message}")
-            }
-
-            val promoteResult = runtime.operations.run(
-                runtime.pdnRuntime.rename(STAGING_INSTANCE_NAME, PdnProotRuntime.ROOTFS_INSTANCE_NAME),
-                object : PdnListener {},
-            )
-            if (!promoteResult.isSuccess) {
-                logStore.appendHostLog("Swap failed; rolling back previous rootfs...")
-                runtime.operations.run(
-                    runtime.pdnRuntime.rename(ROLLBACK_INSTANCE_NAME, PdnProotRuntime.ROOTFS_INSTANCE_NAME),
-                    object : PdnListener {},
-                )
-                cleanupInstanceIfExists(STAGING_INSTANCE_NAME)
-                throw IOException("Atomic rootfs swap failed (rolled back): ${promoteResult.message}")
-            }
-
-            cleanupInstanceIfExists(ROLLBACK_INSTANCE_NAME)
-            runtime.ensureGuestNetworkFiles(PdnProotRuntime.ROOTFS_INSTANCE_NAME)
-        }
 
         // Auto-detect and restore optional bundled host data (/workspace and/or ~/.pi/agent)
         // embedded by the app's "Export Full PRoot Environment" feature.
@@ -752,13 +752,22 @@ class RootfsManager(
 
     private fun cleanupInstanceIfExists(alias: String) {
         val dir = File(runtime.rootfsBaseDir, alias)
-        if (!dir.exists()) return
+        if (!dir.exists() && !Files.isSymbolicLink(dir.toPath())) return
         val removed = runCatching {
             runtime.operations.run(runtime.pdnRuntime.remove(alias), object : PdnListener {}).isSuccess
         }.getOrDefault(false)
-        if (!removed && dir.exists()) {
-            dir.deleteRecursively()
+        if (!removed && (dir.exists() || Files.isSymbolicLink(dir.toPath()))) {
+            deleteTreeNoFollow(dir)
         }
+    }
+
+    private fun deleteTreeNoFollow(file: File) {
+        val path = file.toPath()
+        if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            runCatching { file.setWritable(true, false) }
+            file.listFiles()?.forEach { deleteTreeNoFollow(it) }
+        }
+        runCatching { Files.deleteIfExists(path) }
     }
 
     companion object {

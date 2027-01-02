@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Pi-Web Mobile Contributors
+# Subject to additional terms under GPL-3.0 Section 7(b) and 7(c); see ADDITIONAL_TERMS.
 # Container entrypoint executed inside PRoot by EngineService (`PdnProotRuntime`).
 # Enables Node 22 V8 compile cache, launches `@agegr/pi-web`'s `bin/next-server.js` directly
 # (skipping the redundant outer CLI Node process), and falls back to `pi-web` if absent.

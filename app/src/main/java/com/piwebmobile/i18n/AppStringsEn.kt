@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Pi-Web Mobile Contributors
+// Subject to additional terms under GPL-3.0 Section 7(b) and 7(c); see ADDITIONAL_TERMS.
 package com.piwebmobile.i18n
 
 internal object AppStringsEn : AppStrings {
@@ -234,6 +237,26 @@ internal object AppStringsEn : AppStrings {
     override val settingsBackToWorkspace: String = "Back to Pi-Web Workspace"
     override val settingsDeleteDialogTitle: String = "Delete workspace item?"
     override val settingsDeleteDialogTextFmt: String = "This will permanently delete /workspace/{name} and cannot be undone."
+    override val settingsLegalEntryTitle: String = "Legal Notices & Open-Source Licenses"
+    override val settingsLegalEntryDesc: String = "GNU GPL v3.0 Appropriate Legal Notices, copyright, warranty disclaimer, source code, and third-party license notices."
+    override val settingsLegalOpenBtn: String = "View Legal Notices & GPLv3"
+
+    override val legalScreenTitle: String = "Legal Notices & Licenses"
+    override val legalAppVersionFmt: String = "Pi-Web Mobile {version}"
+    override val legalCopyrightLine: String = "Copyright (C) 2026 Pi-Web Mobile Contributors."
+    override val legalLicenseGrantSummary: String = "This program is free software: you may redistribute it and/or modify it under the terms of the GNU General Public License, version 3 (GPL-3.0-only), as published by the Free Software Foundation. You can view the full copy of the GNU GPL v3.0 and third-party component notices below."
+    override val legalNoWarrantyNotice: String = "NO WARRANTY: This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License v3.0 for more details."
+    override val legalAdditionalTermsTitle: String = "Additional Terms (GPLv3 §7(b) & §7(c))"
+    override val legalAdditionalTermsSummary: String = "Original contributions to Pi-Web Mobile are subject to GPLv3 Section 7 additional terms: (1) §7(b) all copies and modified versions must preserve copyright notices and the original GitHub repository URL; (2) §7(c) conveyed modified versions must use a distinct app name and Android package ID different from \"Pi-Web Mobile\" / \"com.piwebmobile\"."
+    override val legalViewAdditionalTermsBtn: String = "View GPLv3 §7 Additional Terms"
+    override val legalLicenseTextsTitle: String = "License & Third-Party Notices"
+    override val legalLicenseTextsDesc: String = "Full offline copies of the GNU General Public License v3.0 and all bundled third-party open-source attributions (pdn-engine 1.3.0, GeckoView, Termux, Violentmonkey, Pi-Web, Pi Coding Agent, AndroidX, etc.)."
+    override val legalViewGplFullTextBtn: String = "View GNU GPL v3.0 Full Text"
+    override val legalViewThirdPartyBtn: String = "View Third-Party Notices"
+    override val legalSourceCodeTitle: String = "Corresponding Source Code"
+    override val legalSourceCodeDesc: String = "Complete machine-readable corresponding source code and build scripts for this program are publicly available free of charge at:"
+    override val legalOpenSourceUrlBtn: String = "Open Repository"
+    override val legalCopySourceUrlBtn: String = "Copy URL"
 
     override val keepAliveCopiedScriptToast: String = "Keep-alive script copied to clipboard"
     override val cdBackToSettings: String = "Back to Settings"

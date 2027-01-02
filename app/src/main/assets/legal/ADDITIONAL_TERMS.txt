@@ -1,0 +1,47 @@
+Additional Terms under Section 7 of the GNU General Public License, Version 3
+=============================================================================
+
+These additional terms apply solely to the original material contributed to
+Pi-Web Mobile (and not to any separately licensed third-party dependencies).
+They are added pursuant to Section 7 of the GNU General Public License,
+version 3 (GPL-3.0-only), as included verbatim in the LICENSE file.
+
+1. Preservation of Origin and Attribution (Section 7(b))
+--------------------------------------------------------
+All copies and modified versions of this work must preserve the copyright
+notice, author attribution, and the original upstream repository URL:
+
+  https://github.com/successor-to-capitalism/pi-web-mobile
+
+in the relevant source file notices and in the Appropriate Legal Notices
+displayed by the user interface (including the Legal Notices screen in
+Settings).
+
+2. Distinct Naming for Modified Versions (Section 7(c) and 7(e))
+----------------------------------------------------------------
+Modified versions of this software that are conveyed to others must be
+clearly marked as different from the original version and must NOT be
+distributed under the name "Pi-Web Mobile" (or confusingly similar names)
+or under the original Android application ID ("com.piwebmobile") without
+prior written permission from the original author.
+
+Accurate factual statements in documentation or Appropriate Legal Notices
+such as "Based on Pi-Web Mobile" (with the original upstream URL preserved
+pursuant to Clause 1) are permitted and encouraged.
+
+3. Scope and Severability
+-------------------------
+Nothing in these additional terms restricts verbatim unmodified copying or
+redistribution permitted by the GNU General Public License v3.0, nor does
+it impose any "further restriction" within the meaning of Section 7 or
+Section 10 of the GPL v3.0.
+
+---
+中文参考说明（非正式译文，法律解释以英文原文为准）：
+本附加条款依据 GNU GPL v3.0 第 7 节制定，仅适用于 Pi-Web Mobile 原创代码：
+1. 依据第 7(b) 条：所有副本及修改版本均须在源码声明与界面“适当法律声明”
+   （含设置页法律声明界面）中保留版权声明、作者署名及原 GitHub 仓库链接
+   （https://github.com/successor-to-capitalism/pi-web-mobile）。
+2. 依据第 7(c) 与 7(e) 条：对外分发的修改版本必须明确标识为与原版不同，
+   未经许可不得继续使用“Pi-Web Mobile”（或易混淆名称）以及原 Android 包名
+   “com.piwebmobile”；允许在法律声明或文档中如实注明“基于 Pi-Web Mobile 修改”。

@@ -115,6 +115,14 @@ jobs:
           ls -lh dist/
           cat dist/manifest.json
 
+          # Generate Python package license inventory inside the built Rootfs if pip-licenses is available
+          # (automated compliance audit for any Python packages bundled in the Debian Rootfs)
+          docker run --rm pi-web-mobile-rootfs:build sh -lc \
+            'dpkg-query -W -f="${Package}\t${Version}\n" | sort' > dist/DEBIAN_PACKAGES.txt || true
+          docker run --rm pi-web-mobile-rootfs:build sh -lc \
+            'python3 -c "import importlib.metadata as m; print(\"\n\".join(sorted(f\"{d.metadata[\\\"Name\\\"]}=={d.version}\" for d in m.distributions())))"' \
+            > dist/PYTHON_PACKAGES.txt || true
+
       - name: Upload Rootfs build artifacts
         id: upload_rootfs
         uses: actions/upload-artifact@v7
@@ -142,6 +150,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           TAG="${{ steps.params.outputs.release_tag }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/rootfs-arm64.tar.zst dist/manifest.json dist/SHA256SUMS --clobber
@@ -149,4 +158,24 @@ jobs:
             gh release create "$TAG" dist/rootfs-arm64.tar.zst dist/manifest.json dist/SHA256SUMS \
               --title "Pi-Web Mobile Rootfs ${TAG}" \
               --notes "Prebuilt Debian Bookworm ARM64 rootfs (Zstd compressed) with Node.js and @agegr/pi-web. See manifest.json for SHA-256 and version details."
+          fi
+
+          # Maintain a stable rolling `rootfs-latest` release pointing to the latest manifest.json
+          # so the app's default Rootfs URL never breaks when new APK `v*` releases become `latest`.
+          LATEST_TAG="rootfs-latest"
+          if [[ "$TAG" != "$LATEST_TAG" ]]; then
+            git tag -f "$LATEST_TAG" HEAD
+            git push origin "refs/tags/${LATEST_TAG}" --force
+            if gh release view "$LATEST_TAG" >/dev/null 2>&1; then
+              gh release upload "$LATEST_TAG" dist/manifest.json dist/SHA256SUMS --clobber
+              gh release edit "$LATEST_TAG" \
+                --title "Pi-Web Mobile Rootfs Latest (${TAG})" \
+                --notes "Rolling pointer to latest ARM64 Rootfs release (${TAG}). Archive is hosted on release ${TAG} and referenced by manifest.json."
+            else
+              gh release create "$LATEST_TAG" dist/manifest.json dist/SHA256SUMS \
+                --prerelease \
+                --latest=false \
+                --title "Pi-Web Mobile Rootfs Latest (${TAG})" \
+                --notes "Rolling pointer to latest ARM64 Rootfs release (${TAG}). Archive is hosted on release ${TAG} and referenced by manifest.json."
+            fi
           fi

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Pi-Web Mobile Contributors
+// Subject to additional terms under GPL-3.0 Section 7(b) and 7(c); see ADDITIONAL_TERMS.
 /**
  * Full-screen borderless workspace shell hosting the GeckoView multi-tab Pi-Web workspace,
  * native terminal, settings/file bridge, adaptive split-screen (landscape/tablet draggable divider),

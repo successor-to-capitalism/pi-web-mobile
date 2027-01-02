@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Pi-Web Mobile Contributors
+// Subject to additional terms under GPL-3.0 Section 7(b) and 7(c); see ADDITIONAL_TERMS.
 /**
  * Two-row mobile terminal extra keys toolbar (`ESC`, `TAB`, `CTRL`, `ALT`, `-`, `/`, `|`,
  * `HOME`, `END`, arrow keys, `PGUP`, `PGDN`) with single-shot/locked modifiers and long-press repeat.

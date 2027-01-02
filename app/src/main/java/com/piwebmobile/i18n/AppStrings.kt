@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Pi-Web Mobile Contributors
+// Subject to additional terms under GPL-3.0 Section 7(b) and 7(c); see ADDITIONAL_TERMS.
 /**
  * Complete strongly-typed string table for Pi-Web Mobile across all 7 locales supported by `agegr/pi-web`.
  */
@@ -247,6 +250,27 @@ interface AppStrings {
     val settingsBackToWorkspace: String
     val settingsDeleteDialogTitle: String
     val settingsDeleteDialogTextFmt: String
+    val settingsLegalEntryTitle: String
+    val settingsLegalEntryDesc: String
+    val settingsLegalOpenBtn: String
+
+    // LegalNoticesScreen (GPLv3 Appropriate Legal Notices)
+    val legalScreenTitle: String
+    val legalAppVersionFmt: String
+    val legalCopyrightLine: String
+    val legalLicenseGrantSummary: String
+    val legalNoWarrantyNotice: String
+    val legalAdditionalTermsTitle: String
+    val legalAdditionalTermsSummary: String
+    val legalViewAdditionalTermsBtn: String
+    val legalLicenseTextsTitle: String
+    val legalLicenseTextsDesc: String
+    val legalViewGplFullTextBtn: String
+    val legalViewThirdPartyBtn: String
+    val legalSourceCodeTitle: String
+    val legalSourceCodeDesc: String
+    val legalOpenSourceUrlBtn: String
+    val legalCopySourceUrlBtn: String
 
     // KeepAliveCenterScreen
     val keepAliveCopiedScriptToast: String

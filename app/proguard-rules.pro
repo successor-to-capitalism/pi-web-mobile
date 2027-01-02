@@ -24,3 +24,8 @@
 -dontwarn okio.**
 -dontwarn org.apache.commons.compress.**
 -dontwarn org.tukaani.xz.**
+
+# GeckoView WebAuthnTokenManager/WebAuthnUtils reference optional GMS FIDO classes,
+# which are excluded via Gradle to avoid proprietary play-services-fido.
+-dontwarn com.google.android.gms.fido.**
+-dontwarn com.google.android.gms.tasks.**

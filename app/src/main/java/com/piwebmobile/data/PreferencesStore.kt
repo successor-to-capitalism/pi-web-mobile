@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Pi-Web Mobile Contributors
+// Subject to additional terms under GPL-3.0 Section 7(b) and 7(c); see ADDITIONAL_TERMS.
 /**
  * Jetpack DataStore persistence layer for app settings, proxy config, Rootfs metadata,
  * persisted GeckoView tabs, and Path B one-time `su` usage tracking.
@@ -111,8 +114,9 @@ class PreferencesStore(context: Context) {
 
     val settingsFlow: Flow<AppSettings> = dataStore.data.map { prefs ->
         val rawTheme = prefs[Keys.APP_THEME_PREFERENCE]
+        val storedManifestUrl = prefs[Keys.MANIFEST_URL]?.trim().orEmpty()
         AppSettings(
-            manifestUrl = prefs[Keys.MANIFEST_URL] ?: BuildConfig.DEFAULT_ROOTFS_MANIFEST_URL,
+            manifestUrl = storedManifestUrl.ifEmpty { BuildConfig.DEFAULT_ROOTFS_MANIFEST_URL },
             proxy = ProxySettings(
                 httpProxy = prefs[Keys.HTTP_PROXY].orEmpty(),
                 httpsProxy = prefs[Keys.HTTPS_PROXY].orEmpty(),

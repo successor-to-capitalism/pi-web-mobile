@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Pi-Web Mobile Contributors
+// Subject to additional terms under GPL-3.0 Section 7(b) and 7(c); see ADDITIONAL_TERMS.
 package com.piwebmobile.i18n
 
 internal object AppStringsAr : AppStrings {
@@ -234,6 +237,26 @@ internal object AppStringsAr : AppStrings {
     override val settingsBackToWorkspace: String = "العودة إلى مساحة عمل Pi-Web"
     override val settingsDeleteDialogTitle: String = "حذف عنصر مساحة العمل؟"
     override val settingsDeleteDialogTextFmt: String = "سيتم حذف /workspace/{name} نهائياً ولا يمكن التراجع."
+    override val settingsLegalEntryTitle: String = "الإشعارات القانونية وتراخيص المصدر المفتوح"
+    override val settingsLegalEntryDesc: String = "الإشعارات القانونية المناسبة وفق GNU GPL v3.0، وحقوق النشر، وإخلاء مسؤولية الضمان، والشفرة المصدرية، وتراخيص المكونات الخارجية."
+    override val settingsLegalOpenBtn: String = "عرض الإشعارات القانونية و GPLv3"
+
+    override val legalScreenTitle: String = "الإشعارات القانونية والتراخيص"
+    override val legalAppVersionFmt: String = "Pi-Web Mobile {version}"
+    override val legalCopyrightLine: String = "Copyright (C) 2026 Pi-Web Mobile Contributors."
+    override val legalLicenseGrantSummary: String = "هذا البرنامج برمجية حرة: يمكنك إعادة توزيعه و/أو تعديله وفق شروط رخصة GNU العمومية العامة الإصدار 3 (GPL-3.0-only) الصادرة عن مؤسسة البرمجيات الحرة. يمكنك الاطلاع على النص الكامل لرخصة GNU GPL v3.0 وإشعارات المكونات الخارجية أدناه."
+    override val legalNoWarrantyNotice: String = "بدون أي ضمان (NO WARRANTY): يُوزع هذا البرنامج على أمل أن يكون مفيداً، ولكن دون أي ضمان من أي نوع، بما في ذلك الضمان الضمني لقابلية التسويق أو الملاءمة لغرض معين. راجع نص GNU GPL v3.0 لمزيد من التفاصيل."
+    override val legalAdditionalTermsTitle: String = "شروط إضافية (GPLv3 §7(b) و §7(c))"
+    override val legalAdditionalTermsSummary: String = "تخضع المساهمات الأصلية في Pi-Web Mobile لشروط إضافية بموجب القسم 7 من GPLv3: (1) §7(b) يجب على جميع النسخ والإصدارات المعدلة الحفاظ على إشعار حقوق النشر ورابط مستودع GitHub الأصلي؛ (2) §7(c) يجب أن تستخدم الإصدارات المعدلة الموزعة اسماً ومعرف حزمة Android مختلفين عن \"Pi-Web Mobile\" و \"com.piwebmobile\"."
+    override val legalViewAdditionalTermsBtn: String = "عرض الشروط الإضافية GPLv3 §7"
+    override val legalLicenseTextsTitle: String = "نص الرخصة وإشعارات الطرف الثالث"
+    override val legalLicenseTextsDesc: String = "نسخ كاملة غير متصلة بالإنترنت من رخصة GNU GPL v3.0 وجميع إشعارات المكونات مفتوحة المصدر المضمنة (pdn-engine 1.3.0 و GeckoView و Termux و Violentmonkey و Pi-Web و Pi Coding Agent و AndroidX وغيرها)."
+    override val legalViewGplFullTextBtn: String = "عرض النص الكامل لرخصة GNU GPL v3.0"
+    override val legalViewThirdPartyBtn: String = "عرض إشعارات الطرف الثالث"
+    override val legalSourceCodeTitle: String = "الشفرة المصدرية المقابلة (Corresponding Source)"
+    override val legalSourceCodeDesc: String = "الشفرة المصدرية الكاملة المقروءة آلياً وسكربتات البناء لهذا البرنامج متاحة مجاناً للجميع في المستودع التالي:"
+    override val legalOpenSourceUrlBtn: String = "فتح المستودع"
+    override val legalCopySourceUrlBtn: String = "نسخ الرابط"
 
     override val keepAliveCopiedScriptToast: String = "تم نسخ سكربت البقاء إلى الحافظة"
     override val cdBackToSettings: String = "العودة إلى الإعدادات"

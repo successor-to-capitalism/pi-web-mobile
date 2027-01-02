@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Pi-Web Mobile Contributors
+// Subject to additional terms under GPL-3.0 Section 7(b) and 7(c); see ADDITIONAL_TERMS.
 /**
  * Settings & Private Workspace File Bridge screen.
  *
@@ -121,11 +124,19 @@ fun SettingsScreen(
     onBackToWeb: () -> Unit = {},
 ) {
     var showKeepAliveCenter by rememberSaveable { mutableStateOf(openKeepAliveInitially) }
+    var showLegalNotices by rememberSaveable { mutableStateOf(false) }
 
     if (showKeepAliveCenter) {
         KeepAliveCenterScreen(
             container = container,
             onBack = { showKeepAliveCenter = false },
+        )
+        return
+    }
+
+    if (showLegalNotices) {
+        LegalNoticesScreen(
+            onBack = { showLegalNotices = false },
         )
         return
     }
@@ -1206,6 +1217,28 @@ fun SettingsScreen(
                         TextButton(shape = PiWebSharpShape, onClick = onBackToWeb) {
                             Text(s.settingsBackToWorkspace)
                         }
+                    }
+                }
+
+                // 10. GPLv3 Appropriate Legal Notices & Open-Source Licenses entry
+                PiWebSection(showBottomDivider = false, contentSpacing = 8.dp) {
+                    Text(
+                        text = s.settingsLegalEntryTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = PiWebPalette.Text,
+                    )
+                    Text(
+                        text = s.settingsLegalEntryDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PiWebPalette.TextMuted,
+                    )
+                    Button(
+                        shape = PiWebSharpShape,
+                        colors = piWebSecondaryButtonColors(),
+                        onClick = { showLegalNotices = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(s.settingsLegalOpenBtn)
                     }
                 }
 

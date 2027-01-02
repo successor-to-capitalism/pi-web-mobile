@@ -25,7 +25,8 @@ android {
             abiFilters += "arm64-v8a"
         }
 
-        val manifestUrlProp = providers.gradleProperty("PI_MOBILE_MANIFEST_URL").orElse("")
+        val manifestUrlProp = providers.gradleProperty("PI_MOBILE_MANIFEST_URL")
+            .orElse("https://github.com/successor-to-capitalism/pi-web-mobile/releases/download/rootfs-latest/manifest.json")
         buildConfigField("String", "PI_WEB_HOST", "\"127.0.0.1\"")
         buildConfigField("int", "PI_WEB_PORT", "30141")
         buildConfigField(
@@ -119,7 +120,11 @@ dependencies {
 
     // Prebuilt engines (zero local compilation, pure PRoot, no chroot)
     implementation(libs.pdn.engine)
-    implementation(libs.geckoview.arm64)
+    implementation(libs.geckoview.arm64) {
+        // Exclude proprietary Google Play Services FIDO/WebAuthn (unused on local 127.0.0.1:30141,
+        // keeps APK 100% free/open-source and GPLv3-clean).
+        exclude(group = "com.google.android.gms", module = "play-services-fido")
+    }
     implementation(libs.termux.terminal.view)
     implementation(libs.termux.terminal.emulator)
 }

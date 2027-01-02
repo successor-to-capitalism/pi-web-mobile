@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Pi-Web Mobile Contributors
+// Subject to additional terms under GPL-3.0 Section 7(b) and 7(c); see ADDITIONAL_TERMS.
 /**
  * Keep-Alive Center screen combining non-root Doze/WakeLock/autostart controls,
  * Path A (zero-`su` copyable script + Thanox/Scene/NoActive/Hail guide), Path B (optional one-time `su`

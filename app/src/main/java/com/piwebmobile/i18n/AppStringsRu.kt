@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Pi-Web Mobile Contributors
+// Subject to additional terms under GPL-3.0 Section 7(b) and 7(c); see ADDITIONAL_TERMS.
 package com.piwebmobile.i18n
 
 internal object AppStringsRu : AppStrings {
@@ -234,6 +237,26 @@ internal object AppStringsRu : AppStrings {
     override val settingsBackToWorkspace: String = "Вернуться в Pi-Web"
     override val settingsDeleteDialogTitle: String = "Удалить элемент рабочей области?"
     override val settingsDeleteDialogTextFmt: String = "/workspace/{name} будет удалён безвозвратно."
+    override val settingsLegalEntryTitle: String = "Юридическая информация и лицензии"
+    override val settingsLegalEntryDesc: String = "Надлежащие юридические уведомления GNU GPL v3.0 (Appropriate Legal Notices), авторские права, отказ от гарантий, исходный код и лицензии сторонних компонентов."
+    override val settingsLegalOpenBtn: String = "Открыть юридическую информацию и GPLv3"
+
+    override val legalScreenTitle: String = "Юридическая информация и лицензии"
+    override val legalAppVersionFmt: String = "Pi-Web Mobile {version}"
+    override val legalCopyrightLine: String = "Copyright (C) 2026 Pi-Web Mobile Contributors."
+    override val legalLicenseGrantSummary: String = "Эта программа является свободным программным обеспечением: вы можете распространять и/или изменять её на условиях GNU General Public License версии 3 (GPL-3.0-only), опубликованной Фондом свободного программного обеспечения. Полный текст GNU GPL v3.0 и уведомления сторонних компонентов доступны ниже."
+    override val legalNoWarrantyNotice: String = "БЕЗ ГАРАНТИЙ (NO WARRANTY): Эта программа распространяется в надежде, что она будет полезной, но БЕЗ КАКИХ-ЛИБО ГАРАНТИЙ, даже без подразумеваемой гарантии товарной пригодности или пригодности для конкретной цели. Подробнее см. в тексте GNU GPL v3.0."
+    override val legalAdditionalTermsTitle: String = "Дополнительные условия (GPLv3 §7(b) и §7(c))"
+    override val legalAdditionalTermsSummary: String = "К оригинальному коду Pi-Web Mobile применяются дополнительные условия раздела 7 GPLv3: (1) §7(b) все копии и модифицированные версии обязаны сохранять уведомление об авторских правах и исходную ссылку GitHub; (2) §7(c) распространяемые модифицированные версии должны использовать название и Android ID, отличные от «Pi-Web Mobile» и «com.piwebmobile»."
+    override val legalViewAdditionalTermsBtn: String = "Открыть доп. условия GPLv3 §7"
+    override val legalLicenseTextsTitle: String = "Текст лицензии и сторонние компоненты"
+    override val legalLicenseTextsDesc: String = "Полные офлайн-копии GNU GPL v3.0 и всех сторонних лицензионных уведомлений (pdn-engine 1.3.0, GeckoView, Termux, Violentmonkey, Pi-Web, Pi Coding Agent, AndroidX и др.)."
+    override val legalViewGplFullTextBtn: String = "Открыть полный текст GNU GPL v3.0"
+    override val legalViewThirdPartyBtn: String = "Уведомления сторонних компонентов"
+    override val legalSourceCodeTitle: String = "Соответствующий исходный код"
+    override val legalSourceCodeDesc: String = "Полный машиночитаемый исходный код и скрипты сборки программы доступны бесплатно в публичном репозитории:"
+    override val legalOpenSourceUrlBtn: String = "Открыть репозиторий"
+    override val legalCopySourceUrlBtn: String = "Копировать URL"
 
     override val keepAliveCopiedScriptToast: String = "Скрипт фоновой работы скопирован"
     override val cdBackToSettings: String = "Назад к настройкам"

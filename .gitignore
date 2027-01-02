@@ -21,8 +21,11 @@ local.properties
 *.keystore
 keystore.properties
 
-# Markdown documents
+# Markdown documents (keep public notice & upstream attribution files tracked)
 *.md
+!/README.md
+!/THIRD_PARTY_NOTICES.md
+!/legal/upstream/**/*.md
 
 # Rootfs build artifacts (anchored to repo root so app assets like pi-auth/manifest.json are never ignored)
 /rootfs-arm64.tar.xz

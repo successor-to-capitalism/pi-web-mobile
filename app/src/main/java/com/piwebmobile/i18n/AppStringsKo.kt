@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Pi-Web Mobile Contributors
+// Subject to additional terms under GPL-3.0 Section 7(b) and 7(c); see ADDITIONAL_TERMS.
 package com.piwebmobile.i18n
 
 internal object AppStringsKo : AppStrings {
@@ -234,6 +237,26 @@ internal object AppStringsKo : AppStrings {
     override val settingsBackToWorkspace: String = "Pi-Web 작업 공간으로 돌아가기"
     override val settingsDeleteDialogTitle: String = "작업 공간 항목을 삭제할까요?"
     override val settingsDeleteDialogTextFmt: String = "/workspace/{name}이(가) 영구적으로 삭제되며 복구할 수 없습니다."
+    override val settingsLegalEntryTitle: String = "법적 고지 및 오픈소스 라이선스"
+    override val settingsLegalEntryDesc: String = "GNU GPL v3.0 적절한 법적 고지(Appropriate Legal Notices), 저작권, 무보증 고지, 소스 코드 및 서드파티 라이선스를 확인합니다."
+    override val settingsLegalOpenBtn: String = "법적 고지 및 GPLv3 보기"
+
+    override val legalScreenTitle: String = "법적 고지 및 라이선스"
+    override val legalAppVersionFmt: String = "Pi-Web Mobile {version}"
+    override val legalCopyrightLine: String = "Copyright (C) 2026 Pi-Web Mobile Contributors."
+    override val legalLicenseGrantSummary: String = "이 프로그램은 자유 소프트웨어입니다. 자유 소프트웨어 재단이 공표한 GNU 일반 공중 사용 허가서 버전 3(GPL-3.0-only)의 조건에 따라 재배포하거나 수정할 수 있습니다. 아래에서 GNU GPL v3.0 전문과 서드파티 구성 요소 고지를 확인할 수 있습니다."
+    override val legalNoWarrantyNotice: String = "무보증 고지 (NO WARRANTY): 이 프로그램은 유용하게 사용되기를 바라며 배포되지만 어떠한 보증도 제공하지 않으며, 상품성이나 특정 목적에의 적합성에 대한 묵시적 보증조차 포함하지 않습니다. 자세한 내용은 GNU GPL v3.0 전문을 참조하세요."
+    override val legalAdditionalTermsTitle: String = "추가 조항 (GPLv3 §7(b) & §7(c))"
+    override val legalAdditionalTermsSummary: String = "Pi-Web Mobile 원본 코드에는 GPLv3 제7조 추가 조항이 적용됩니다: (1) §7(b) 모든 사본과 수정본은 저작권 고지 및 원본 GitHub 저장소 URL을 유지해야 합니다; (2) §7(c) 배포되는 수정본은 \"Pi-Web Mobile\" 및 \"com.piwebmobile\"과 다른 고유한 앱 이름과 패키지 ID를 사용해야 합니다."
+    override val legalViewAdditionalTermsBtn: String = "GPLv3 제7조 추가 조항 전문 보기"
+    override val legalLicenseTextsTitle: String = "라이선스 전문 및 서드파티 고지"
+    override val legalLicenseTextsDesc: String = "오프라인으로 열람 가능한 GNU GPL v3.0 전문과 모든 서드파티 오픈소스 저작권 고지(pdn-engine 1.3.0, GeckoView, Termux, Violentmonkey, Pi-Web, Pi Coding Agent, AndroidX 등)를 제공합니다."
+    override val legalViewGplFullTextBtn: String = "GNU GPL v3.0 전문 보기"
+    override val legalViewThirdPartyBtn: String = "서드파티 오픈소스 고지 보기"
+    override val legalSourceCodeTitle: String = "대응 소스 코드 (Corresponding Source)"
+    override val legalSourceCodeDesc: String = "이 프로그램의 완전한 기계 판독 가능 소스 코드와 빌드 스크립트는 아래 저장소에서 무료로 공개되어 있습니다:"
+    override val legalOpenSourceUrlBtn: String = "저장소 열기"
+    override val legalCopySourceUrlBtn: String = "URL 복사"
 
     override val keepAliveCopiedScriptToast: String = "유지 스크립트가 클립보드에 복사되었습니다"
     override val cdBackToSettings: String = "설정으로 돌아가기"

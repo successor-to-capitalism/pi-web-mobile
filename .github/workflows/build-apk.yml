@@ -142,12 +142,22 @@ jobs:
               "assets/extensions/violentmonkey/background/host-bridge.js" \
               "assets/extensions/violentmonkey/injected.js" \
               "assets/extensions/violentmonkey/injected-web.js" \
-              "assets/userscript/default-user-script.js"; do
+              "assets/userscript/default-user-script.js" \
+              "assets/legal/GPL-3.0.txt" \
+              "assets/legal/ADDITIONAL_TERMS.txt" \
+              "assets/legal/THIRD_PARTY_NOTICES.txt" \
+              "assets/legal/APACHE-2.0.txt" \
+              "assets/legal/MPL-2.0.txt" \
+              "assets/legal/LGPL-3.0.txt"; do
               if ! unzip -l "$apk_check" | grep -Fq "$required_asset"; then
                 echo "ERROR: Missing required APK asset in ${apk_check}: $required_asset" >&2
                 exit 1
               fi
             done
+            if unzip -l "$apk_check" | grep -Eq "play-services-fido"; then
+              echo "ERROR: Proprietary play-services-fido artifact leaked into ${apk_check}!" >&2
+              exit 1
+            fi
           }
 
           if [[ "${{ steps.targets.outputs.build_debug }}" == "true" ]]; then

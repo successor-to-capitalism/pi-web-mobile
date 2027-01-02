@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Pi-Web Mobile Contributors
+// Subject to additional terms under GPL-3.0 Section 7(b) and 7(c); see ADDITIONAL_TERMS.
 package com.piwebmobile.i18n
 
 internal object AppStringsZhCn : AppStrings {
@@ -234,6 +237,26 @@ internal object AppStringsZhCn : AppStrings {
     override val settingsBackToWorkspace: String = "返回 Pi-Web 工作区"
     override val settingsDeleteDialogTitle: String = "确认删除工作区条目？"
     override val settingsDeleteDialogTextFmt: String = "将永久删除 /workspace/{name}（不可恢复）。"
+    override val settingsLegalEntryTitle: String = "法律声明与开源许可"
+    override val settingsLegalEntryDesc: String = "查看符合 GNU GPL v3.0 规范的适当法律声明（Appropriate Legal Notices）、版权、免责声明、源代码与第三方组件许可。"
+    override val settingsLegalOpenBtn: String = "查看法律声明与 GPLv3 协议"
+
+    override val legalScreenTitle: String = "法律声明与开源许可"
+    override val legalAppVersionFmt: String = "Pi-Web Mobile {version}"
+    override val legalCopyrightLine: String = "Copyright (C) 2026 Pi-Web Mobile Contributors."
+    override val legalLicenseGrantSummary: String = "本程序为自由软件：你可以依据自由软件基金会发布的 GNU 通用公共许可证第 3 版（GPL-3.0-only）的条款重新分发和/或修改本程序。你可以在下方直接查阅完整的 GNU GPL v3.0 协议全文及第三方开源组件声明。"
+    override val legalNoWarrantyNotice: String = "无担保声明（NO WARRANTY）：发布本程序是希望它能发挥作用，但不附带任何形式的担保，甚至不包含适销性或特定用途适用性的默示担保。详情请参阅 GNU 通用公共许可证第 3 版（GPL-3.0）全文。"
+    override val legalAdditionalTermsTitle: String = "GPLv3 第 7 节附加条款（§7(b) / §7(c)）"
+    override val legalAdditionalTermsSummary: String = "本程序原创代码受 GPLv3 第 7 节附加条款约束：（1）§7(b) 所有副本及修改版须在源码与法律声明中保留原 GitHub 仓库链接与版权署名；（2）§7(c) 对外分发的修改版本必须使用与“Pi-Web Mobile”不同的应用名称（及不同的 Android 包名）。"
+    override val legalViewAdditionalTermsBtn: String = "查看 GPLv3 第 7 节附加条款全文"
+    override val legalLicenseTextsTitle: String = "协议全文与第三方声明"
+    override val legalLicenseTextsDesc: String = "内置离线可查的 GNU GPL v3.0 协议原文，以及全部第三方开源组件版权与许可清单（pdn-engine 1.3.0、GeckoView、Termux、Violentmonkey、Pi-Web、Pi Coding Agent、AndroidX 等）。"
+    override val legalViewGplFullTextBtn: String = "查看 GNU GPL v3.0 协议全文"
+    override val legalViewThirdPartyBtn: String = "查看第三方开源声明"
+    override val legalSourceCodeTitle: String = "对应源代码（Corresponding Source）"
+    override val legalSourceCodeDesc: String = "本程序完整的机器可读对应源代码与构建脚本均可在以下仓库免费公开获取："
+    override val legalOpenSourceUrlBtn: String = "打开源码仓库"
+    override val legalCopySourceUrlBtn: String = "复制地址"
 
     override val keepAliveCopiedScriptToast: String = "已复制保活脚本到剪贴板"
     override val cdBackToSettings: String = "返回设置"

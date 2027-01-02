@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Pi-Web Mobile Contributors
+// Subject to additional terms under GPL-3.0 Section 7(b) and 7(c); see ADDITIONAL_TERMS.
 /**
  * Exports GeckoView `onExternalResponse` downloads into Android `Downloads/`
  * (`MediaStore.Downloads` on API 29+ or public directory on API 28), attaching Basic Auth

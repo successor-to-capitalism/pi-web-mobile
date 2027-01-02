@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Pi-Web Mobile Contributors
+// Subject to additional terms under GPL-3.0 Section 7(b) and 7(c); see ADDITIONAL_TERMS.
 /**
  * Generates and stores the 256-bit (64-hex-char) `PI_WEB_PASSWORD` secret in private `filesDir/.auth`
  * with strict `0700`/`0600` POSIX permissions.

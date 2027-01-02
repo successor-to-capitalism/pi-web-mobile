@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Pi-Web Mobile Contributors
+// Subject to additional terms under GPL-3.0 Section 7(b) and 7(c); see ADDITIONAL_TERMS.
 /**
  * First-launch initialization screen with monochrome geek aesthetics and full end-to-end automation.
  *
@@ -100,6 +103,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.piwebmobile.BuildConfig
 import com.piwebmobile.app.AppContainer
 import com.piwebmobile.browser.WebAuthState
 import com.piwebmobile.engine.EnginePhase
@@ -263,7 +267,10 @@ fun BootWizardScreen(
     val isArm64 = remember { Build.SUPPORTED_ABIS.any { it == "arm64-v8a" } }
 
     var manifestUrlInput by remember(settings?.manifestUrl) {
-        mutableStateOf(settings?.manifestUrl.orEmpty())
+        mutableStateOf(
+            settings?.manifestUrl?.takeIf { it.isNotBlank() }
+                ?: BuildConfig.DEFAULT_ROOTFS_MANIFEST_URL,
+        )
     }
     var selectedLocalUri by remember { mutableStateOf<Uri?>(null) }
     var selectedLocalName by remember { mutableStateOf<String?>(null) }

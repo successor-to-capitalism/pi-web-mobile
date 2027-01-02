@@ -223,6 +223,9 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
       - name: Download Release APK artifact
         uses: actions/download-artifact@v8
         with:
@@ -249,15 +252,17 @@ jobs:
       - name: Publish unified GitHub Release on Tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           TAG="${{ github.ref_name }}"
           NOTES="ARM64-v8a Android Release APK + prebuilt Debian Bookworm ARM64 Rootfs (Zstd compressed) built via GitHub Actions. Corresponding source code is at tag ${TAG}."
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release-bundle/* --clobber
-            gh release edit "$TAG" --latest --notes "$NOTES"
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-bundle/* --repo "$GH_REPO" --clobber
+            gh release edit "$TAG" --repo "$GH_REPO" --latest --notes "$NOTES"
           else
             gh release create "$TAG" release-bundle/* \
+              --repo "$GH_REPO" \
               --latest \
               --title "Pi-Web Mobile ${TAG}" \
               --notes "$NOTES"

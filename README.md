@@ -1,65 +1,67 @@
 # Pi-Web Mobile
 
-**把桌面级 AI 编程智能体，原封不动装进口袋。**
+**English** | [简体中文](./README.zh-CN.md)
 
-不用电脑，不用租云服务器，不用远程桌面——直接在你的 Android 手机里跑起一套**完整、原生、零阉割**的 `Pi-Web` 工作站。
+**Put a desktop-grade AI coding agent straight into your pocket — untouched.**
 
-> **桌面级智能体 · pi-web 100% 不阉割 · 原生 pi-web 不魔改**
+No PC, no cloud server, no remote desktop — run a **complete, native, uncrippled** `Pi-Web` workstation directly on your Android phone.
 
----
-
-## 为什么做 Pi-Web Mobile？
-
-市面上的手机 AI 编程工具，大多是“阉割网页套壳”或“连着电脑才好用的遥控器”。Pi-Web Mobile 反其道而行之：
-
-- **桌面级智能体**：手机私有目录里运行着完整的 Debian Linux 开发环境，自带 `git`、`python3`、`ripgrep`、`fd`、`jq`、`ssh` 与 `Node.js`。智能体能在本地**真正读写文件、执行命令、查代码、改项目、做 Git diff**。
-- **pi-web 100% 不阉割**：多标签并行会话、文件浏览、代码对比、终端、模型与思考强度切换、插件、MCP、斜杠命令、会话树分支、草稿记忆——电脑端有的功能，手机上**一个都没少**。
-- **原生 pi-web，不魔改**：不改 `pi-web` 核心源码，不维护私有分支。外层做好鉴权、浏览、终端、主题与脚本桥接，设置里还能**一键升级到官方最新 `@agegr/pi-web@latest`**，跟着上游持续进化。
+> **Desktop-Grade Agent · 100% Uncrippled `pi-web` · Native Upstream `pi-web`, Never Forked**
 
 ---
 
-## 核心亮点
+## Why Pi-Web Mobile?
 
-- **全自动初始化**：打开点「启动」，自动完成检测、下载环境包、校验、解包、启动引擎、无感登录并直入工作区，全程不用敲命令、不用输密码。
-- **多标签浏览与横屏电脑版**：多会话并行保活不丢进度与草稿，横屏自动切换电脑版视图，支持 50%–200% 实时无刷新缩放。
-- **14 套原作皮肤双向同步 + 7 种语言**：极简无边框 90° 直角设计，App 与网页主题实时双向自动同步；支持 English、简体中文、繁體中文、한국어、Русский、العربية（RTL）、Français。
-- **原生终端 + 抗崩溃悬浮小方钮**：黑底白字原生 Linux 终端（支持双指缩放、长按复制、手机快捷键栏与横屏分屏）；右下角独立悬浮双钮随时切标签、进设置/终端/用户脚本。
-- **内置官方 Violentmonkey + 一键搬家**：完整内置 Violentmonkey v2.50.0 单脚本引擎（支持输入即存、一键恢复默认），默认模板去除圆角并在切换模型时保持软键盘不收起；支持一键导出整个 PRoot 环境及可选附带 `/workspace` 与 `~/.pi/agent`（默认排除凭据）。
+Most mobile AI coding apps are either watered-down chat wrappers or remote controls that only work when your computer is on. Pi-Web Mobile takes the opposite approach:
 
----
-
-## 系统要求与下载安装
-
-### 系统要求
-- **架构**：仅支持 64 位 ARM（`arm64-v8a`）
-- **系统**：Android **9.0（API 28）及以上**
-- **存储**：至少 **2.0 GB** 可用空间（建议 4 GB+）
-- **内存**：推荐 **6 GB RAM 及以上**
-
-### 下载安装
-1. 前往本仓库 **Releases** 页面下载最新 ARM64 `.apk` 并安装（也兼容 [Obtainium](https://github.com/ImranR98/Obtainium) 添加本仓库地址自动追更）。
-2. 首次打开直接点击 **「启动」** 即可自动拉取最新稳定 Linux 环境包；若网络受限，可提前下载环境包（`.tar.zst` / `.tar.xz` / `.tar.gz` / `.tar`）后点 **「导入」** 离线安装。
-
-> 无需 Root，无需「所有文件访问权限」，代码与配置隔离在 App 私有目录，文件导入/导出全部通过系统文件选择器（SAF）完成。
+- **Desktop-Grade Agent**: A full Debian Linux development environment runs inside the app's private sandbox, complete with `git`, `python3`, `ripgrep`, `fd`, `jq`, `ssh`, and `Node.js`. The agent doesn't just chat about code — it **reads and edits local files, runs commands, inspects repos, and generates real Git diffs**.
+- **100% Uncrippled `pi-web`**: Multi-tab parallel sessions, file explorer, code diffs, terminal, model and reasoning-level switching, extensions, MCP, slash commands, session-tree branching, and draft persistence — everything you use on desktop works on mobile with **zero features stripped**.
+- **Native Upstream `pi-web`, Never Forked**: We never hack up `pi-web` core or maintain a stale private fork. Instead, the Android host handles authentication, browsing, native terminal, themes, and userscript bridging around the genuine upstream package — and Settings includes a **one-tap upgrade to official `@agegr/pi-web@latest`** so you always stay current with upstream.
 
 ---
 
-## 快速上手（3 步）
+## Highlights
 
-1. **初始化**：打开 App →（可选）选择语言 → 点 **「启动」**，等待自动完成并进入 Pi-Web。
-2. **配模型与导项目**：在网页设置里配置模型 API Key；通过右下角右小方钮 → **「文件/设置」** 导入本地文件、压缩包或文件夹到 `/workspace`。
-3. **开始工作**：直接对话改代码、跑测试；横屏可一键分屏对照终端，长任务可在「文件/设置 → 保活中心」开启忽略电池优化与 WakeLock。
+- **Zero-Touch Automated Setup**: Open the app and tap **Start** — it automatically checks device compatibility and free space, downloads and verifies the Linux environment archive, unpacks it, starts the local engine, completes silent authentication, and drops you straight into the workspace. No commands to type, no passwords to enter.
+- **Multi-Tab Browsing & Landscape Desktop Mode**: Keep multiple sessions alive side-by-side without losing scroll positions, expanded panels, or input drafts. Rotating to landscape automatically switches to desktop layout, with live 50%–200% proportional zoom and no page reload.
+- **14 Official Themes (Two-Way Sync) & 7 Languages**: Borderless sharp 90° minimalist UI with all 14 official `pi-web` color palettes synced automatically in both directions between the app shell and web pages. Supports English, 简体中文, 繁體中文, 한국어, Русский, العربية (RTL), and Français.
+- **Native Terminal & Crash-Isolated Floating Controls**: Crisp black-and-white native Linux PTY terminal (pinch-to-zoom, long-press selection/copy, extra-keys bar, and draggable split-screen on landscape/tablet). Two minimal floating square buttons at the bottom-right let you switch tabs or open Terminal, User Script, and Settings anytime — even if a web page stalls.
+- **Built-In Official Violentmonkey & One-Tap Migration**: Ships with the real Violentmonkey v2.50.0 single-userscript engine (auto-saved on edit, one-tap Restore Default). The built-in default template squares off web corners and keeps the soft keyboard open while switching models — delete or clear it anytime to restore stock appearance. Also supports one-tap full PRoot environment export/import with optional `/workspace` and `~/.pi/agent` bundling (credentials excluded by default).
 
 ---
 
-## 开源协议与附加条款
+## Requirements & Installation
 
-本项目原创代码采用 **[GNU General Public License v3.0 only（GPL-3.0-only）](./LICENSE)** 开源，并依据 GPLv3 第 7 节附带以下两条附加条款（完整英文原文见 [`ADDITIONAL_TERMS`](./ADDITIONAL_TERMS)，App 设置页「法律声明与开源许可」内可离线查阅全部协议全文）：
+### Requirements
+- **Architecture**: 64-bit ARM only (`arm64-v8a`)
+- **OS**: Android **9.0 (API 28) or higher**
+- **Storage**: At least **2.0 GB** free space (4 GB+ recommended)
+- **RAM**: **6 GB or more** recommended
 
-- **第 7(b) 条（保留原始来源）**：所有副本与修改版本均须在源码声明及界面适当法律声明中保留版权声明与本仓库链接 `https://github.com/successor-to-capitalism/pi-web-mobile`。
-- **第 7(c) 条（修改版须改名）**：对外分发的修改版本必须明确标识为与原版不同，未经许可不得继续使用 **「Pi-Web Mobile」**（或易混淆名称）以及原包名 **`com.piwebmobile`**（允许在说明中如实注明“基于 Pi-Web Mobile 修改”）。
+### Installation
+1. Download the latest ARM64 `.apk` from the repository's **Releases** page and install it (also compatible with [Obtainium](https://github.com/ImranR98/Obtainium) by adding this repository URL for automatic updates).
+2. On first launch, tap **Start** to automatically download the latest stable Linux rootfs archive; if your network is restricted, you can download the rootfs archive (`.tar.zst` / `.tar.xz` / `.tar.gz` / `.tar`) separately and tap **Import** to install offline.
 
-全部第三方开源依赖清单、作者名单与原始 `NOTICE` 声明见 [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)。  
-（注：本项目锁定无 `MITNC-1.0` 的 `pdn-engine:1.3.0`，且构建时已显式排除闭源 `play-services-fido`。）
+> Requires **no Root** and **no All Files Access permission**. All code and config stay isolated in app-private storage, with external file import/export handled cleanly through Android's system file picker (SAF).
 
-> **免责声明**：本程序按“原样”提供，不附带任何形式的担保；请定期备份重要项目数据。
+---
+
+## Quick Start (3 Steps)
+
+1. **Initialize**: Open the app → (optionally) pick your language → tap **Start** and wait for automated setup to open Pi-Web.
+2. **Configure Model & Import Projects**: Add your model API key in Pi-Web settings, then open the bottom-right actions menu → **Files / Settings** to import files, archives, or folders into `/workspace`.
+3. **Start Coding**: Chat, edit code, and run tests locally. Rotate to landscape for split-screen web + terminal, and visit **Files / Settings → Keep-Alive Center** to enable unrestricted battery & WakeLock for long-running tasks.
+
+---
+
+## License & Additional Terms
+
+Original code in this repository is licensed under the **[GNU General Public License v3.0 only (GPL-3.0-only)](./LICENSE)**, subject to two additional terms under GPLv3 Section 7 (see [`ADDITIONAL_TERMS`](./ADDITIONAL_TERMS) for full text; complete offline copies of all licenses are also viewable inside the app under **Settings → Legal Notices & Open-Source Licenses**):
+
+- **Section 7(b) (Preserve Origin & Attribution)**: All copies and modified versions must preserve copyright notices and the original upstream repository URL `https://github.com/successor-to-capitalism/pi-web-mobile` in source notices and in the UI's Appropriate Legal Notices.
+- **Section 7(c) (Distinct Name for Modified Versions)**: Conveyed modified versions must be clearly marked as different from the original and must not be distributed under the name **"Pi-Web Mobile"** (or confusingly similar names) or the original Android application ID **`com.piwebmobile`** without permission (factual statements such as "Based on Pi-Web Mobile" are permitted).
+
+Full third-party dependency attributions, author credits, and verbatim upstream `NOTICE` files are documented in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md).  
+*(Note: `pdn-engine` is pinned to `1.3.0` under standard `MIT` + `GPL-2.0-or-later` + `LGPL-3.0-or-later` prior to upstream's `MITNC-1.0` change, and proprietary `play-services-fido` is explicitly excluded at build time.)*
+
+> **Disclaimer**: This program is distributed WITHOUT ANY WARRANTY; please back up important project data regularly.

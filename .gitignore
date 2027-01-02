@@ -24,6 +24,7 @@ keystore.properties
 # Markdown documents (keep public notice & upstream attribution files tracked)
 *.md
 !/README.md
+!/README.zh-CN.md
 !/THIRD_PARTY_NOTICES.md
 !/legal/upstream/**/*.md
 

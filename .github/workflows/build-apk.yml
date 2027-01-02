@@ -1,4 +1,4 @@
-name: Build ARM64 Android APK
+name: Build & Release Pi-Web Mobile (ARM64)
 
 on:
   push:
@@ -130,7 +130,7 @@ jobs:
             apk_check="$(ls "${out_dir}"/*.apk | head -n 1)"
             echo "Inspecting lib/ entries in ${apk_check}:"
             unzip -l "$apk_check" | grep -E "lib/.+\.so$" | head -n 30 || true
-            echo "Verifying built-in pi-auth & violentmonkey WebExtension assets in ${apk_check}:"
+            echo "Verifying built-in pi-auth, violentmonkey & legal assets in ${apk_check}:"
             for required_asset in \
               "assets/extensions/pi-auth/manifest.json" \
               "assets/extensions/pi-auth/background.js" \
@@ -212,16 +212,53 @@ jobs:
             exit 1
           fi
 
-      - name: Publish GitHub Release on Tag
-        if: startsWith(github.ref, 'refs/tags/v') && steps.targets.outputs.build_release == 'true'
+  build-rootfs:
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/build-rootfs.yml
+    with:
+      release_tag: ${{ github.ref_name }}
+
+  publish-release:
+    needs: [build-apk, build-rootfs]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Release APK artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: pi-web-mobile-apk-release-arm64
+          path: release-bundle
+
+      - name: Download Rootfs artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: rootfs-arm64
+          path: release-bundle
+
+      - name: Prepare unified Release bundle & SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-bundle
+          rm -f SHA256SUMS
+          sha256sum *.apk rootfs-arm64.tar.zst manifest.json > SHA256SUMS
+          ls -lh
+          cat SHA256SUMS
+          cat manifest.json
+
+      - name: Publish unified GitHub Release on Tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           TAG="${{ github.ref_name }}"
+          NOTES="ARM64-v8a Android Release APK + prebuilt Debian Bookworm ARM64 Rootfs (Zstd compressed) built via GitHub Actions. Corresponding source code is at tag ${TAG}."
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist-apk-release/* --clobber
+            gh release upload "$TAG" release-bundle/* --clobber
+            gh release edit "$TAG" --latest --notes "$NOTES"
           else
-            gh release create "$TAG" dist-apk-release/* \
+            gh release create "$TAG" release-bundle/* \
+              --latest \
               --title "Pi-Web Mobile ${TAG}" \
-              --notes "ARM64-v8a Android Release APK built via GitHub Actions."
+              --notes "$NOTES"
           fi

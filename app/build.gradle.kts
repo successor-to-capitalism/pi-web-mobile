@@ -26,7 +26,7 @@ android {
         }
 
         val manifestUrlProp = providers.gradleProperty("PI_MOBILE_MANIFEST_URL")
-            .orElse("https://github.com/successor-to-capitalism/pi-web-mobile/releases/download/rootfs-latest/manifest.json")
+            .orElse("https://github.com/successor-to-capitalism/pi-web-mobile/releases/latest/download/manifest.json")
         buildConfigField("String", "PI_WEB_HOST", "\"127.0.0.1\"")
         buildConfigField("int", "PI_WEB_PORT", "30141")
         buildConfigField(
